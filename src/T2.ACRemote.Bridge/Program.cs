@@ -36,7 +36,7 @@ namespace T2.ACRemote.Bridge
             {
                 client.Connect(Get("ServerHost"), GetInt("ServerPort"));
                 var channel = new SecureFrameChannel(client.GetStream(), Get("SharedSecret"));
-                channel.Write(MessageTypes.Register, new RegisterMessage { BridgeId = Get("BridgeId"), MachineName = Environment.MachineName, Version = "2.0.0" });
+                channel.Write(MessageTypes.Register, new RegisterMessage { BridgeId = Get("BridgeId"), MachineName = Environment.MachineName, Version = "2.1.0" });
                 var envelope = channel.ReadEnvelope();
                 if (envelope.Type != MessageTypes.Registered) throw new InvalidOperationException("Server rejected registration.");
                 var registration = SecureFrameChannel.Payload<RegisteredMessage>(envelope);

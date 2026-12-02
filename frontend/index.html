@@ -46,12 +46,14 @@
           <div class="bulk-actions">
             <button id="enableAllButton" class="button button-primary" type="button">一键开启所有桥</button>
             <button id="disableAllButton" class="button button-secondary" type="button">一键关闭所有桥</button>
+            <button id="enableAutoRestartButton" class="button button-primary" type="button">开启全部自动重启</button>
+            <button id="disableAutoRestartButton" class="button button-secondary" type="button">关闭全部自动重启</button>
           </div>
         </div>
         <div class="linkage-grid">
           <label><span>预计到达前多少分钟开启</span><input id="startBeforeMinutes" type="number" min="0" max="240" value="15"><small>允许范围 0–240 分钟</small></label>
           <label><span>航班后无新航班多少分钟关闭</span><input id="stopAfterMinutes" type="number" min="0" max="240" value="20"><small>时间窗重叠时空调保持开启</small></label>
-          <div class="linkage-save"><span id="allLinkageStatus" class="badge badge-off">未全部启用</span><button id="saveLinkageSettings" class="button button-primary" type="button">保存联动时间</button></div>
+          <div class="linkage-save"><span id="allLinkageStatus" class="badge badge-off">未全部启用</span><span id="autoRestartStatus" class="badge badge-off">自动重启已关闭</span><button id="saveLinkageSettings" class="button button-primary" type="button">保存联动时间</button></div>
         </div>
         <p class="source-note">航班数据源：<strong id="flightDataSource">等待服务器</strong>。</p>
       </section>

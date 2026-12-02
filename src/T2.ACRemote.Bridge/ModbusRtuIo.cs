@@ -38,6 +38,16 @@ namespace T2.ACRemote.Bridge
                 throw new IOException("Invalid Modbus RTU write-coil response.");
         }
 
+        public void Restart()
+        {
+            const ushort address = 0x00B3;
+            const ushort value = 0x0001;
+            var response = Exchange(0x06, new[] { Hi(address), Lo(address), Hi(value), Lo(value) });
+            if (response.Length != 5 || response[0] != 0x06 || response[1] != Hi(address) || response[2] != Lo(address) || response[3] != Hi(value) || response[4] != Lo(value))
+                throw new IOException("Invalid Modbus RTU restart response.");
+            ClosePort();
+        }
+
         private bool ReadBit(byte function, ushort address)
         {
             var response = Exchange(function, new[] { Hi(address), Lo(address), (byte)0, (byte)1 });
@@ -61,7 +71,8 @@ namespace T2.ACRemote.Bridge
 
                     var header = ReadExact(3);
                     if (header[0] != _unitId) throw new IOException("Unexpected Modbus RTU unit ID.");
-                    var remainder = (header[1] & 0x80) != 0 ? ReadExact(2) : ReadExact(header[1] == 0x05 ? 5 : header[2] + 2);
+                    var writeResponse = header[1] == 0x05 || header[1] == 0x06;
+                    var remainder = (header[1] & 0x80) != 0 ? ReadExact(2) : ReadExact(writeResponse ? 5 : header[2] + 2);
                     var frame = new byte[header.Length + remainder.Length];
                     Buffer.BlockCopy(header, 0, frame, 0, header.Length);
                     Buffer.BlockCopy(remainder, 0, frame, header.Length, remainder.Length);

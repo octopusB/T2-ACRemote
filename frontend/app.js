@@ -4,6 +4,7 @@ const elements = {
   connectionDot: $('#connectionDot'), connectionText: $('#connectionText'), bridgeCount: $('#bridgeCount'), linkageCount: $('#linkageCount'), flightWindowCount: $('#flightWindowCount'), remoteStopCount: $('#remoteStopCount'),
   lastUpdated: $('#lastUpdated'), emptyState: $('#emptyState'), bridgeTable: $('#bridgeTable'), bridgeRows: $('#bridgeRows'), startBeforeMinutes: $('#startBeforeMinutes'), stopAfterMinutes: $('#stopAfterMinutes'),
   saveLinkageSettings: $('#saveLinkageSettings'), enableAllButton: $('#enableAllButton'), disableAllButton: $('#disableAllButton'), allLinkageStatus: $('#allLinkageStatus'), flightDataSource: $('#flightDataSource'),
+  enableAutoRestartButton: $('#enableAutoRestartButton'), disableAutoRestartButton: $('#disableAutoRestartButton'), autoRestartStatus: $('#autoRestartStatus'),
   flightTabCount: $('#flightTabCount'), standFilter: $('#standFilter'), clearStandFilter: $('#clearStandFilter'), flightRows: $('#flightRows'), flightTable: $('#flightTable'), flightEmptyState: $('#flightEmptyState'), flightListSource: $('#flightListSource'),
   bridgesView: $('#bridgesView'), flightsView: $('#flightsView'), confirmDialog: $('#confirmDialog'), confirmTitle: $('#confirmTitle'), confirmMessage: $('#confirmMessage')
 };
@@ -14,6 +15,7 @@ let linkageSettingsDirty = false;
 let bridges = [];
 let flights = [];
 let linkage = { Settings: {}, Bridges: [], DataSource: '' };
+let restarts = { AutomaticEnabled: false, LatestRecords: [] };
 
 function normalizedBase() { return elements.apiBase.value.trim().replace(/\/+$/, ''); }
 function showMessage(text, type = '') { elements.message.textContent = text; elements.message.className = `message ${type}`.trim(); }
@@ -34,6 +36,7 @@ function button(label, className, action) { const node = document.createElement(
 function linkageStateFor(bridgeId) { return (linkage.Bridges || []).find(x => String(x.BridgeId).toLowerCase() === String(bridgeId).toLowerCase()); }
 function parseServerDate(value) { if (!value) return null; const match = /^\/Date\((-?\d+)/.exec(value); return match ? new Date(Number(match[1])) : new Date(value); }
 function formatTime(value) { const date = parseServerDate(value); if (!date || Number.isNaN(date.getTime())) return '—'; return date.toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }); }
+function formatShortTime(value) { const date = parseServerDate(value); if (!date || Number.isNaN(date.getTime())) return '无'; return date.toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }); }
 function isDeparture(flight) { return String(flight.Direction || '').toUpperCase() === 'D'; }
 function scheduledTime(flight) { return isDeparture(flight) ? flight.ScheduledDepartureUtc : flight.ScheduledArrivalUtc; }
 function estimatedTime(flight) { return isDeparture(flight) ? flight.EstimatedDepartureUtc : flight.EstimatedArrivalUtc; }
@@ -53,24 +56,29 @@ function renderBridges() {
     const idStrong = document.createElement('strong'); idStrong.textContent = id;
     const standSmall = document.createElement('small'); standSmall.textContent = `机位 ${bridge.StandId || auto.StandId}`;
     idBlock.append(idStrong, standSmall); cells[0].append(idBlock);
+    const restartLabel = bridge.RestartStatus === 'restarting' ? '重启中' : bridge.RestartStatus === 'timeout' ? '重启超时' : `最近重启 ${formatShortTime(bridge.LastRestartUtc)}`;
     const connection = document.createElement('div'); connection.className = 'bridge-connection';
     connection.append(badge(!online ? '离线' : bridge.IoConnected ? '在线 · IO正常' : '在线 · IO异常', !online ? 'badge-off' : bridge.IoConnected ? 'badge-on' : 'badge-cut'));
-    const connectionMeta = document.createElement('small'); connectionMeta.textContent = bridge.TransportMethod || '—'; connection.append(connectionMeta); cells[1].append(connection);
+    const connectionMeta = document.createElement('small'); connectionMeta.textContent = `${bridge.TransportMethod || '—'} · ${restartLabel}`; connectionMeta.title = bridge.RestartMessage || restartLabel; connection.append(connectionMeta); cells[1].append(connection);
     cells[2].append(badge(!online ? '—' : bridge.BridgeRunning ? '运行' : '停止', bridge.BridgeRunning && online ? 'badge-on' : 'badge-off'));
     cells[3].append(badge(!online ? '—' : bridge.Do1RemoteStart ? '闭合' : '断开', bridge.Do1RemoteStart && online ? 'badge-on' : 'badge-off'));
     cells[4].append(badge(!online ? '—' : bridge.Do2CutOriginal ? '已切断' : '未切断', bridge.Do2CutOriginal && online ? 'badge-cut' : 'badge-off'));
     cells[5].append(badge(auto.Enabled ? '已开启' : '已关闭', auto.Enabled ? 'badge-on' : 'badge-off'));
-    const autoText = document.createElement('div'); autoText.className = 'automation-status'; autoText.textContent = auto.AutomationStatus || '等待调度';
+    const autoText = document.createElement('div'); autoText.className = 'automation-status';
+    autoText.textContent = auto.AutomationStatus || '等待调度';
     if (auto.LastError) { const error = document.createElement('small'); error.className = 'inline-error'; error.textContent = auto.LastError; autoText.append(error); }
     cells[6].append(autoText);
     cells[7].className = 'actions actions-wrap';
     const startButton = button('远程开启', 'button-start', () => confirmApiAction('远程开启', `确认对登机桥 ${id} 执行远程开启吗？`, `/api/bridges/${encodeURIComponent(id)}/air-conditioner/start`));
     const stopButton = button('远程关闭', 'button-stop', () => confirmApiAction('远程关闭', `确认对登机桥 ${id} 执行远程关闭吗？`, `/api/bridges/${encodeURIComponent(id)}/air-conditioner/stop`));
     const releaseButton = button('释放', 'button-release', () => confirmApiAction('释放联动', `确认释放登机桥 ${id} 的远程控制吗？`, `/api/bridges/${encodeURIComponent(id)}/air-conditioner/release`));
+    const restartButton = button('重启 IO', 'button-restart', () => confirmApiAction('重启 IO 控制器', `确认重启登机桥 ${id} 的 IO 控制器吗？服务器将再次检查该机位已处于出港后无飞机空闲时段。`, `/api/bridges/${encodeURIComponent(id)}/restart`));
     startButton.disabled = stopButton.disabled = releaseButton.disabled = !online;
+    restartButton.disabled = !online || !bridge.IoConnected || bridge.RestartStatus === 'restarting';
     cells[7].append(
       startButton, stopButton, releaseButton,
       button(auto.Enabled ? '关闭联动' : '开启联动', auto.Enabled ? 'button-secondary' : 'button-flight', () => confirmApiAction(auto.Enabled ? '关闭航班联动' : '开启航班联动', `确认${auto.Enabled ? '关闭' : '开启'}登机桥 ${id} 的航班联动自动启停吗？`, `/api/bridges/${encodeURIComponent(id)}/flight-linkage/${auto.Enabled ? 'disable' : 'enable'}`)),
+      restartButton,
       button('查看航班', 'button-link', () => showFlights(auto.StandId))
     );
     row.append(...cells); elements.bridgeRows.append(row);
@@ -116,6 +124,8 @@ function renderLinkage() {
   }
   elements.allLinkageStatus.textContent = settings.AllEnabled ? '所有在线桥已启用' : '未全部启用';
   elements.allLinkageStatus.className = `badge ${settings.AllEnabled ? 'badge-on' : 'badge-off'}`;
+  elements.autoRestartStatus.textContent = restarts.AutomaticEnabled ? `自动重启已开启（${restarts.IntervalHours || 24}小时）` : '自动重启已关闭';
+  elements.autoRestartStatus.className = `badge ${restarts.AutomaticEnabled ? 'badge-on' : 'badge-off'}`;
   elements.flightDataSource.textContent = linkage.DataSource || '—'; elements.flightListSource.textContent = linkage.DataSource || '—';
 }
 
@@ -125,7 +135,7 @@ async function refresh() {
   if (!elements.apiKey.value.trim()) { showMessage('请输入 API Key 后再刷新。', 'error'); return; }
   refreshInProgress = true; elements.refreshButton.disabled = true;
   try {
-    [bridges, linkage, flights] = await Promise.all([apiRequest('/api/bridges'), apiRequest('/api/flight-linkage'), apiRequest('/api/flights')]);
+    [bridges, linkage, flights, restarts] = await Promise.all([apiRequest('/api/bridges'), apiRequest('/api/flight-linkage'), apiRequest('/api/flights'), apiRequest('/api/restarts')]);
     renderLinkage(); renderBridges(); renderFlightFilter(); renderFlights();
     elements.lastUpdated.textContent = `最后刷新：${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
     setConnection('online', '服务器已连接'); showMessage(`刷新成功：${bridges.length} 台工控机，${flights.length} 个航班。`, 'success');
@@ -168,6 +178,8 @@ elements.refreshButton.addEventListener('click', refresh); elements.saveButton.a
 elements.startBeforeMinutes.addEventListener('input', () => { linkageSettingsDirty = true; }); elements.stopAfterMinutes.addEventListener('input', () => { linkageSettingsDirty = true; });
 elements.saveLinkageSettings.addEventListener('click', saveLinkageSettings); elements.enableAllButton.addEventListener('click', () => confirmApiAction('一键开启所有桥', '确认开启所有当前在线登机桥的航班联动自动启停吗？', '/api/flight-linkage/all/enable'));
 elements.disableAllButton.addEventListener('click', () => confirmApiAction('一键关闭所有桥', '确认关闭所有当前在线登机桥的航班联动并释放远程控制吗？', '/api/flight-linkage/all/disable'));
+elements.enableAutoRestartButton.addEventListener('click', () => confirmApiAction('开启全部自动重启', '确认开启全部桥 IO 控制器的 24 小时自动重启吗？只会在出港后无飞机空闲时段执行。', '/api/restarts/automatic/enable'));
+elements.disableAutoRestartButton.addEventListener('click', () => confirmApiAction('关闭全部自动重启', '确认关闭全部桥 IO 控制器的自动重启吗？', '/api/restarts/automatic/disable'));
 elements.standFilter.addEventListener('change', renderFlights); elements.clearStandFilter.addEventListener('click', () => { elements.standFilter.value = ''; renderFlights(); });
 document.querySelectorAll('.view-tab').forEach(tab => tab.addEventListener('click', () => switchView(tab.dataset.view)));
 elements.confirmDialog.addEventListener('close', () => { if (elements.confirmDialog.returnValue === 'confirm') executePendingAction(); else pendingAction = null; });

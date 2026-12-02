@@ -22,6 +22,14 @@ MongoDB 航班/桥配置 -> Server API <- 长连接/HMAC -> 工控机中转程�
 - `flt` 为航班号，`stand` 为机位，`st` 为计划到达时间，`et` 为预计到达时间；`et` 为空时回退到 `st`。
 - 航班联动关闭时会发送 `Release`，释放 DO1/DO2 并恢复原登机桥联动控制。
 
+## IO 控制器安全重启
+
+- 自动重启默认关闭，可在页面一键开启或关闭全部桥；开启后，距最近一次尝试达到 `24` 小时的桥进入安全调度。
+- 无重启记录的桥会立即进入调度，但只有在当前不在航班保障窗口，且该机位最近已发生的航班事件为出港时才会执行。
+- 手动重启也强制执行同一安全检查，与该桥是否开启航班联动无关；航班保障中或无法确认无飞机时直接拒绝。
+- Bridge 重启前先释放 DO1/DO2，再通过 Modbus 向 `0x00B3` 写入 `0x0001`；TCP 和 COM4/RS-485 均支持。
+- 过程状态和结果写入 `monitor_t2.ac_remote_bridge_restart`，包含桥号、机位、开始/结束时间、耗时、成功与否、手动/自动方式、状态和详细消息。默认 `120` 秒未恢复通信标记为“重启超时”。
+
 ## 说明书映射
 
 | 信号 | Modbus 地址 | 功能码 | 含义 |
@@ -29,6 +37,7 @@ MongoDB 航班/桥配置 -> Server API <- 长连接/HMAC -> 工控机中转程�
 | DO1 | `0x0000` | `0x01` / `0x05` | 新增远程启动回路；闭合为 `0xFF00` |
 | DO2 | `0x0001` | `0x01` / `0x05` | 励磁后使外部常闭触点断开原启动回路 |
 | DI1 | `0x0020` | `0x02` | 登机桥运行状态 |
+| IO 重启 | `0x00B3` | `0x06` | 释放 DO1/DO2 后写入 `0x0001` |
 
 设备默认 Modbus 地址在说明书示例中为十进制 17 (`0x11`)。`transMethod=TCP` 时使用 Modbus TCP，默认端口 `28899`；`transMethod=serial port` 时使用工控机 `COM4`、Modbus RTU，默认 `9600 8N1`。现场必须核对波特率和设备参数。
 
@@ -91,7 +100,7 @@ python -m http.server 8080 --directory frontend
 
    默认业务库和认证库均为 `monitor_t2`，等价于连接串 `mongodb://账号:密码@10.1.11.102:27017/monitor_t2`。如果账号实际创建在 `admin` 库，可追加 `--MongoAuthDatabase=admin` 覆盖。
 
-   当前 MongoDB Server 为 `3.4.x`（wire version 5），因此 Server 固定使用最后仍支持该服务端版本的 C# Driver `2.13.3`。该旧驱动存在 NuGet 安全公告，应用必须限制在机场专网并使用只读、最小权限数据库账号；建议后续升级 MongoDB Server，再同步升级驱动。
+   当前 MongoDB Server 为 `3.4.x`（wire version 5），因此 Server 固定使用最后仍支持该服务端版本的 C# Driver `2.13.3`。该旧驱动存在 NuGet 安全公告，应用必须限制在机场专网并使用最小权限数据库账号；账号除读取航班和桥配置外，还必须对 `ac_remote_bridge_restart` 具有 `find/insert/update` 权限。建议后续升级 MongoDB Server，再同步升级驱动。
 3. 再在各工控机启动 `T2.ACRemote.Bridge.exe`。服务器根据连接来源 IP 匹配数据库配置，不再依赖工控机本地 BridgeId。
 4. 需要修改参数时，在 Windows 快捷方式“目标”末尾追加 `--名称=值`，或者设置同名的 `T2AC_名称` 环境变量。例如：
 
@@ -124,6 +133,9 @@ Invoke-RestMethod http://server:19002/api/flights?stand=275 -Headers $headers
 Invoke-RestMethod http://server:19002/api/flight-linkage -Headers $headers
 Invoke-RestMethod -Method Post http://server:19002/api/bridges/275/flight-linkage/enable -Headers $headers
 Invoke-RestMethod -Method Post http://server:19002/api/flight-linkage/all/enable -Headers $headers
+Invoke-RestMethod http://server:19002/api/restarts -Headers $headers
+Invoke-RestMethod -Method Post http://server:19002/api/restarts/automatic/enable -Headers $headers
+Invoke-RestMethod -Method Post http://server:19002/api/bridges/275/restart -Headers $headers
 ```
 
 ## 投产前必须验证
@@ -132,7 +144,7 @@ Invoke-RestMethod -Method Post http://server:19002/api/flight-linkage/all/enable
 
 1. 确认 DI1 有效电平与代码中的 `true=登机桥运行` 一致。
 2. 确认 DO1/DO2 与端子接线、COM 公共端和外部继电器逻辑一致。
-3. 将设备“输出状态保持”设置为一直不保持 (`0x00B6 = 0x0003`)，并断电验证。
+3. 验证软件重启前 DO1/DO2 已释放，且重启、断联、断电恢复后的实际输出状态符合现场安全设计。
 4. 分别测试登机桥停止/运行、网络中断、服务器重启、工控机重启、IO 断电和粘连故障。
 5. 由电气与安全负责人确认 DO2 切断原联动回路不会绕过消防、急停、检修或其他安全链路。
 

@@ -25,6 +25,8 @@ namespace T2.ACRemote.Server
                 { "DefaultLeaseSeconds", "300" },
                 { "FlightStartBeforeMinutes", "15" },
                 { "FlightStopAfterMinutes", "20" },
+                { "RestartIntervalHours", "24" },
+                { "RestartTimeoutSeconds", "120" },
                 { "MongoHost", "10.1.11.102" },
                 { "MongoPort", "27017" },
                 { "MongoDatabase", "monitor_t2" },
@@ -32,7 +34,8 @@ namespace T2.ACRemote.Server
                 { "MongoUser", "monitorT2User" },
                 { "MongoPassword", "" },
                 { "FlightCollection", "coll_flight" },
-                { "BridgeConfigCollection", "ac_remote_bridge_config" }
+                { "BridgeConfigCollection", "ac_remote_bridge_config" },
+                { "BridgeRestartCollection", "ac_remote_bridge_restart" }
             });
             Console.CancelKeyPress += (s, e) => { e.Cancel = true; _stopping = true; };
             var database = MongoConnectionFactory.Create(Get("MongoHost"), GetInt("MongoPort"), Get("MongoDatabase"), Get("MongoAuthDatabase"), Get("MongoUser"), Get("MongoPassword"));
@@ -46,11 +49,14 @@ namespace T2.ACRemote.Server
             IFlightDataProvider flightProvider = new MongoFlightDataProvider(database, Get("FlightCollection"));
             var flightLinkage = new FlightLinkageService(registry, flightProvider, GetInt("FlightStartBeforeMinutes"), GetInt("FlightStopAfterMinutes"));
             flightLinkage.Start();
-            var api = new HttpApi(registry, flightLinkage, Get("HttpPrefix"), Get("ApiKey"), Get("AllowedOrigins"), GetInt("DefaultLeaseSeconds"));
+            var restartStore = new MongoBridgeRestartStore(database, Get("BridgeRestartCollection"));
+            var restartService = new BridgeRestartService(registry, flightLinkage, restartStore, GetInt("RestartIntervalHours"), GetInt("RestartTimeoutSeconds"));
+            restartService.Start();
+            var api = new HttpApi(registry, flightLinkage, restartService, Get("HttpPrefix"), Get("ApiKey"), Get("AllowedOrigins"), GetInt("DefaultLeaseSeconds"));
             api.Start();
             Console.WriteLine("服务器已启动。工控机端口 {0}，管理地址 {1}", GetInt("BridgeListenPort"), Get("HttpPrefix"));
             while (!_stopping) Thread.Sleep(500);
-            api.Stop(); flightLinkage.Stop(); bridgeListener.Stop();
+            api.Stop(); restartService.Stop(); flightLinkage.Stop(); bridgeListener.Stop();
         }
 
         private static void AcceptBridges(TcpListener listener, BridgeRegistry registry)
@@ -97,7 +103,7 @@ namespace T2.ACRemote.Server
             Console.WriteLine("示例:");
             Console.WriteLine("  T2.ACRemote.Server.exe --SharedSecret=至少16位密钥 --ApiKey=管理密钥");
             Console.WriteLine("MongoDB 密码建议通过环境变量 T2AC_MONGOPASSWORD 配置。");
-            Console.WriteLine("可用参数: BridgeListenPort, HttpPrefix, SharedSecret, ApiKey, AllowedOrigins, DefaultLeaseSeconds, FlightStartBeforeMinutes, FlightStopAfterMinutes, MongoHost, MongoPort, MongoDatabase, MongoAuthDatabase, MongoUser, MongoPassword, FlightCollection, BridgeConfigCollection");
+            Console.WriteLine("可用参数: BridgeListenPort, HttpPrefix, SharedSecret, ApiKey, AllowedOrigins, DefaultLeaseSeconds, FlightStartBeforeMinutes, FlightStopAfterMinutes, RestartIntervalHours, RestartTimeoutSeconds, MongoHost, MongoPort, MongoDatabase, MongoAuthDatabase, MongoUser, MongoPassword, FlightCollection, BridgeConfigCollection, BridgeRestartCollection");
         }
     }
 }

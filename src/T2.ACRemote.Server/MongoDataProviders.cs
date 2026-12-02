@@ -99,7 +99,9 @@ namespace T2.ACRemote.Server
 
         public IList<FlightRecord> GetFlights(DateTime utcNow)
         {
-            var from = utcNow.AddHours(-12);
+            // Keep enough history to prove that an idle period began after a departure,
+            // including bridges whose 24-hour restart becomes due on a quiet day.
+            var from = utcNow.AddHours(-72);
             var to = utcNow.AddHours(24);
             var filter = Builders<BsonDocument>.Filter.In("sign_io", new[] { "A", "D" }) &
                          Builders<BsonDocument>.Filter.Gte("st", from) &

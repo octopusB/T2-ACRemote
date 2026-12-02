@@ -138,6 +138,43 @@ namespace T2.ACRemote.Server
             return FlightLinkageRules.NormalizeStandId(bridgeId);
         }
 
+        public bool CanRestartBridge(string bridgeId, DateTime utcNow, out string reason)
+        {
+            var standId = _registry.GetStandId(bridgeId) ?? NormalizeStandId(bridgeId);
+            var relevant = _flights.Where(x => string.Equals(x.StandId, standId, StringComparison.OrdinalIgnoreCase)).ToList();
+            int before, after;
+            lock (_settingsLock) { before = _startBeforeMinutes; after = _stopAfterMinutes; }
+            return CanRestart(utcNow, relevant, before, after, out reason);
+        }
+
+        public static bool CanRestart(DateTime utcNow, IEnumerable<FlightRecord> flights, int startBeforeMinutes, int stopAfterMinutes, out string reason)
+        {
+            var relevant = flights == null ? new List<FlightRecord>() : flights.Where(x => x != null).ToList();
+            if (relevant.Count == 0)
+            {
+                reason = "该机位没有可用航班数据，无法确认机上无飞机，拒绝重启。";
+                return false;
+            }
+            if (ShouldRun(utcNow, relevant, startBeforeMinutes, stopAfterMinutes))
+            {
+                reason = "当前仍在进出港航班保障窗口内，拒绝重启。";
+                return false;
+            }
+            var latestPast = relevant.Where(x => OperationTime(x) <= utcNow).OrderByDescending(OperationTime).FirstOrDefault();
+            if (latestPast == null || !IsDeparture(latestPast))
+            {
+                reason = "当前空闲时段不是从出港航班结束后开始，无法确认机上无飞机，拒绝重启。";
+                return false;
+            }
+            if (utcNow <= DepartureTime(latestPast).AddMinutes(stopAfterMinutes))
+            {
+                reason = "出港航班后的安全延时尚未结束，拒绝重启。";
+                return false;
+            }
+            reason = "该机位已进入出港后无飞机空闲时段。";
+            return true;
+        }
+
         public static bool ShouldRun(DateTime utcNow, IEnumerable<FlightRecord> flights, int startBeforeMinutes, int stopAfterMinutes)
         {
             var all = flights == null ? new List<FlightRecord>() : flights.Where(x => x != null).ToList();

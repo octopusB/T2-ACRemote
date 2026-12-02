@@ -12,7 +12,7 @@ namespace T2.ACRemote.Common
         public const string Status = "status";
     }
 
-    public enum ControlMode { Release = 0, RemoteStart = 1, RemoteStop = 2 }
+    public enum ControlMode { Release = 0, RemoteStart = 1, RemoteStop = 2, RestartIo = 3 }
 
     [DataContract]
     public sealed class WireEnvelope
@@ -71,6 +71,10 @@ namespace T2.ACRemote.Common
         [DataMember(Order = 11)] public string ConfiguredIp { get; set; }
         [DataMember(Order = 12)] public string TransportMethod { get; set; }
         [DataMember(Order = 13)] public bool Online { get; set; }
+        [DataMember(Order = 14)] public string RestartStatus { get; set; }
+        [DataMember(Order = 15)] public DateTime? LastRestartUtc { get; set; }
+        [DataMember(Order = 16)] public bool AutomaticRestartEnabled { get; set; }
+        [DataMember(Order = 17)] public string RestartMessage { get; set; }
     }
 }
 

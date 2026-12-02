@@ -78,22 +78,23 @@ input:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(13, 107, 77
 table { width: 100%; border-collapse: collapse; }
 #bridgeTable { table-layout: fixed; }
 #bridgeTable .bridge-col-id { width: 7%; }
-#bridgeTable .bridge-col-connection { width: 14%; }
+#bridgeTable .bridge-col-connection { width: 12%; }
 #bridgeTable .bridge-col-running { width: 7%; }
-#bridgeTable .bridge-col-start { width: 9%; }
-#bridgeTable .bridge-col-stop { width: 13%; }
+#bridgeTable .bridge-col-start { width: 8%; }
+#bridgeTable .bridge-col-stop { width: 12%; }
 #bridgeTable .bridge-col-linkage { width: 7%; }
-#bridgeTable .bridge-col-schedule { width: 12%; }
-#bridgeTable .bridge-col-actions { width: 31%; }
+#bridgeTable .bridge-col-schedule { width: 9%; }
+#bridgeTable .bridge-col-actions { width: 36%; }
 th, td { padding: 14px 12px; border-bottom: 1px solid #e8ecea; text-align: left; white-space: nowrap; }
 #bridgeTable th, #bridgeTable td { padding-right: clamp(4px, .55vw, 10px); padding-left: clamp(4px, .55vw, 10px); }
 #bridgeTable th { overflow: hidden; font-size: clamp(9px, .75vw, 12px); text-overflow: ellipsis; }
 th { color: var(--muted); font-size: 12px; letter-spacing: .04em; text-transform: uppercase; }
 .badge { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; }
 .badge-on { color: #07553c; background: #d8f4e8; }.badge-off { color: #5e6965; background: #edf0ee; }.badge-cut { color: #8f251d; background: #fde5e2; }
-.actions { display: flex; gap: clamp(2px, .35vw, 6px); }.actions .button { flex: 1 1 auto; min-width: 0; min-height: 34px; padding: 7px clamp(3px, .45vw, 8px); white-space: nowrap; font-size: clamp(9px, .72vw, 11px); }
+.actions { display: flex; gap: clamp(2px, .3vw, 5px); }.actions .button { flex: 1 1 auto; min-width: 0; min-height: 34px; overflow: hidden; padding: 7px clamp(2px, .35vw, 7px); white-space: nowrap; font-size: clamp(8px, .66vw, 10px); text-overflow: ellipsis; }
 .actions-wrap { flex-wrap: nowrap; width: 100%; }
 .button-start { color: white; background: var(--green); }.button-stop { color: white; background: var(--red); }.button-release { color: #3e4a45; background: #e7ece9; }
+.button-restart { color: #68410b; background: #f8dfac; }
 .bridge-id { display: flex; align-items: center; gap: 8px; white-space: nowrap; }.bridge-id strong { font-size: 16px; }.bridge-id small { margin: 0; }
 .bridge-connection { display: flex; align-items: center; gap: 6px; min-width: 0; }.bridge-connection small { overflow: hidden; color: var(--muted); text-overflow: ellipsis; }
 .bridge-offline { opacity: .74; }

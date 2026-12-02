@@ -11,9 +11,12 @@ namespace T2.ACRemote.Tests
         private static void Main()
         {
             StartWhenStopped(); RejectStartWhenRunning(); StopWhenRunning(); StopWhenStopped(); ReleaseRestoresLinkage(); BridgeStartReleasesRemoteStart(); BridgeStopReleasesRemoteStop();
+            RestartReleasesOutputsBeforeCommand();
             CommandLineSettingsOverrideDefaults(); EnvironmentSettingsOverrideDefaults();
             MultiBridgeStandNormalization(); FlightWindowStartsEarly(); FlightWindowClosesAfterIdle();
             TurnaroundKeepsRunningUntilDeparture(); DepartureWindowStartsEarly(); CompletedTurnaroundClosesAfterIdle();
+            RestartRejectedDuringTurnaround(); RestartAllowedAfterDeparture(); RestartRejectedAfterArrivalWithoutDeparture();
+            RestartWithoutHistoryIsDue(); RestartBefore24HoursIsNotDue(); RestartAt24HoursIsDue();
             RegisteredConfigurationRoundTrip(); OfflineConfiguredBridgeIsListed();
             Console.WriteLine("PASS: " + _tests + " safety-state tests");
         }
@@ -24,6 +27,7 @@ namespace T2.ACRemote.Tests
         private static void ReleaseRestoresLinkage() { var f = new Fake { Do1 = true, Do2 = true }; Controller(f).Apply(C(ControlMode.Release)); Yes(!f.Do1 && !f.Do2, "release linkage"); }
         private static void BridgeStartReleasesRemoteStart() { var f = new Fake(); var c = Controller(f); c.Apply(C(ControlMode.RemoteStart)); f.Di1 = true; c.Poll(); Yes(!f.Do1 && !f.Do2, "bridge start safety release"); }
         private static void BridgeStopReleasesRemoteStop() { var f = new Fake { Di1 = true }; var c = Controller(f); c.Apply(C(ControlMode.RemoteStop)); f.Di1 = false; c.Poll(); Yes(!f.Do1 && !f.Do2, "bridge stop restores original circuit"); }
+        private static void RestartReleasesOutputsBeforeCommand() { var f = new Fake { Do1 = true, Do2 = true }; var r = Controller(f).Apply(C(ControlMode.RestartIo)); Yes(r.Success && f.Restarted && !f.Do1 && !f.Do2, "restart releases outputs first"); }
         private static void CommandLineSettingsOverrideDefaults() { var s = new RuntimeSettings(new[] { "--ServerPort=20001" }, new Dictionary<string, string> { { "ServerPort", "19001" } }); Yes(s.GetInt("ServerPort") == 20001, "command-line settings"); }
         private static void EnvironmentSettingsOverrideDefaults() { Environment.SetEnvironmentVariable("T2AC_TESTVALUE", "from-environment"); try { var s = new RuntimeSettings(new string[0], new Dictionary<string, string> { { "TestValue", "default" } }); Yes(s.Get("TestValue") == "from-environment", "environment settings"); } finally { Environment.SetEnvironmentVariable("T2AC_TESTVALUE", null); } }
         private static void MultiBridgeStandNormalization() { Yes(FlightLinkageRules.NormalizeStandId("275A") == "275" && FlightLinkageRules.NormalizeStandId("275B") == "275", "multi-bridge stand normalization"); }
@@ -48,6 +52,26 @@ namespace T2.ACRemote.Tests
             var departure = Flight("D", now.AddMinutes(-21), "D3", "A3", "B8899");
             Yes(!FlightLinkageService.ShouldRun(now, new[] { arrival, departure }, 15, 20), "completed turnaround closes after idle");
         }
+        private static void RestartRejectedDuringTurnaround()
+        {
+            var now = DateTime.UtcNow; string reason;
+            var flights = new[] { Flight("A", now.AddMinutes(-40), "A4", "D4", "B9901"), Flight("D", now.AddMinutes(40), "D4", "A4", "B9901") };
+            Yes(!FlightLinkageService.CanRestart(now, flights, 15, 20, out reason), "restart rejected while aircraft is at stand");
+        }
+        private static void RestartAllowedAfterDeparture()
+        {
+            var now = DateTime.UtcNow; string reason;
+            var flights = new[] { Flight("A", now.AddHours(-3), "A5", "D5", "B9902"), Flight("D", now.AddMinutes(-30), "D5", "A5", "B9902") };
+            Yes(FlightLinkageService.CanRestart(now, flights, 15, 20, out reason), "restart allowed after departure idle window");
+        }
+        private static void RestartRejectedAfterArrivalWithoutDeparture()
+        {
+            var now = DateTime.UtcNow; string reason;
+            Yes(!FlightLinkageService.CanRestart(now, new[] { Flight("A", now.AddMinutes(-30), "A6", null, "B9903") }, 15, 20, out reason), "restart rejected after arrival without departure");
+        }
+        private static void RestartWithoutHistoryIsDue() { Yes(BridgeRestartService.IsDue(null, DateTime.UtcNow, 24), "restart without history is immediately due"); }
+        private static void RestartBefore24HoursIsNotDue() { var now = DateTime.UtcNow; Yes(!BridgeRestartService.IsDue(now.AddHours(-23), now, 24), "restart before 24 hours is not due"); }
+        private static void RestartAt24HoursIsDue() { var now = DateTime.UtcNow; Yes(BridgeRestartService.IsDue(now.AddHours(-24), now, 24), "restart at 24 hours is due"); }
         private static FlightRecord Flight(string direction, DateTime operationTime, string flid, string afid, string aircraft)
         {
             return new FlightRecord
@@ -61,7 +85,7 @@ namespace T2.ACRemote.Tests
         private static AirConditionerController Controller(Fake f) { return new AirConditionerController(f, "B1"); }
         private static CommandMessage C(ControlMode mode) { return new CommandMessage { RequestId = Guid.NewGuid().ToString(), Mode = mode, LeaseSeconds = 60 }; }
         private static void Yes(bool condition, string name) { _tests++; if (!condition) throw new Exception("FAILED: " + name); }
-        private sealed class Fake : IIoController { public bool Di1; public bool Do1; public bool Do2; public bool ReadBridgeRunning() { return Di1; } public bool ReadOutput(int i) { return i == 1 ? Do1 : Do2; } public void WriteOutput(int i, bool v) { if (i == 1) Do1 = v; else if (i == 2) Do2 = v; } }
+        private sealed class Fake : IIoController { public bool Di1; public bool Do1; public bool Do2; public bool Restarted; public bool ReadBridgeRunning() { return Di1; } public bool ReadOutput(int i) { return i == 1 ? Do1 : Do2; } public void WriteOutput(int i, bool v) { if (i == 1) Do1 = v; else if (i == 2) Do2 = v; } public void Restart() { Restarted = true; } }
         private sealed class Configs : IBridgeConfigurationProvider { public IList<BridgeConfiguration> GetConfigurations() { return new List<BridgeConfiguration> { new BridgeConfiguration { BridgeId = "277A", StandId = "277", TransportMethod = "serial port", IpAddress = "10.1.2.82" } }; } public BridgeConfiguration FindByIp(string ipAddress) { return GetConfigurations()[0]; } }
     }
 }
