@@ -59,7 +59,9 @@ function renderBridges() {
     const restartLabel = bridge.RestartStatus === 'restarting' ? '重启中' : bridge.RestartStatus === 'timeout' ? '重启超时' : `最近重启 ${formatShortTime(bridge.LastRestartUtc)}`;
     const connection = document.createElement('div'); connection.className = 'bridge-connection';
     connection.append(badge(!online ? '离线' : bridge.IoConnected ? '在线 · IO正常' : '在线 · IO异常', !online ? 'badge-off' : bridge.IoConnected ? 'badge-on' : 'badge-cut'));
-    const connectionMeta = document.createElement('small'); connectionMeta.textContent = `${bridge.TransportMethod || '—'} · ${restartLabel}`; connectionMeta.title = bridge.RestartMessage || restartLabel; connection.append(connectionMeta); cells[1].append(connection);
+    const transportMeta = document.createElement('small'); transportMeta.textContent = bridge.TransportMethod || '—';
+    const restartMeta = document.createElement('small'); restartMeta.className = bridge.RestartStatus === 'timeout' ? 'restart-time restart-time-error' : 'restart-time'; restartMeta.textContent = restartLabel; restartMeta.title = bridge.RestartMessage || restartLabel;
+    connection.append(transportMeta, restartMeta); cells[1].append(connection);
     cells[2].append(badge(!online ? '—' : bridge.BridgeRunning ? '运行' : '停止', bridge.BridgeRunning && online ? 'badge-on' : 'badge-off'));
     cells[3].append(badge(!online ? '—' : bridge.Do1RemoteStart ? '闭合' : '断开', bridge.Do1RemoteStart && online ? 'badge-on' : 'badge-off'));
     cells[4].append(badge(!online ? '—' : bridge.Do2CutOriginal ? '已切断' : '未切断', bridge.Do2CutOriginal && online ? 'badge-cut' : 'badge-off'));
@@ -144,14 +146,17 @@ async function refresh() {
 }
 
 function confirmApiAction(title, message, path) {
-  pendingAction = async () => { await apiRequest(path, { method: 'POST' }); await refresh(); };
+  pendingAction = { isRestart: /\/restart$/.test(path), run: async () => { await apiRequest(path, { method: 'POST' }); await refresh(); } };
   elements.confirmTitle.textContent = title; elements.confirmMessage.textContent = message; elements.confirmDialog.showModal();
 }
 
 async function executePendingAction() {
   if (!pendingAction) return; const action = pendingAction; pendingAction = null;
-  try { await action(); showMessage('操作成功。', 'success'); }
-  catch (error) { showMessage(`操作失败：${error.message}`, 'error'); }
+  try { await action.run(); showMessage('操作成功。', 'success'); }
+  catch (error) {
+    showMessage(`操作失败：${error.message}`, 'error');
+    if (action.isRestart) window.alert(`禁止重启 IO 控制器\n\n当前状态：${error.message}\n\n本次未执行远程重启。`);
+  }
 }
 
 function switchView(name) {
