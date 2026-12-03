@@ -6,7 +6,8 @@ const elements = {
   saveLinkageSettings: $('#saveLinkageSettings'), enableAllButton: $('#enableAllButton'), disableAllButton: $('#disableAllButton'), allLinkageStatus: $('#allLinkageStatus'), flightDataSource: $('#flightDataSource'),
   enableAutoRestartButton: $('#enableAutoRestartButton'), disableAutoRestartButton: $('#disableAutoRestartButton'), autoRestartStatus: $('#autoRestartStatus'),
   flightTabCount: $('#flightTabCount'), standFilter: $('#standFilter'), clearStandFilter: $('#clearStandFilter'), flightRows: $('#flightRows'), flightTable: $('#flightTable'), flightEmptyState: $('#flightEmptyState'), flightListSource: $('#flightListSource'),
-  bridgesView: $('#bridgesView'), flightsView: $('#flightsView'), confirmDialog: $('#confirmDialog'), confirmTitle: $('#confirmTitle'), confirmMessage: $('#confirmMessage')
+  bridgesView: $('#bridgesView'), flightsView: $('#flightsView'), confirmDialog: $('#confirmDialog'), confirmTitle: $('#confirmTitle'), confirmMessage: $('#confirmMessage'),
+  noticeDialog: $('#noticeDialog'), noticeTitle: $('#noticeTitle'), noticeMessage: $('#noticeMessage')
 };
 
 let refreshInProgress = false;
@@ -70,19 +71,20 @@ function renderBridges() {
     autoText.textContent = auto.AutomationStatus || '等待调度';
     if (auto.LastError) { const error = document.createElement('small'); error.className = 'inline-error'; error.textContent = auto.LastError; autoText.append(error); }
     cells[6].append(autoText);
-    cells[7].className = 'actions actions-wrap';
+    const actionContainer = document.createElement('div'); actionContainer.className = 'actions actions-wrap';
     const startButton = button('远程开启', 'button-start', () => confirmApiAction('远程开启', `确认对登机桥 ${id} 执行远程开启吗？`, `/api/bridges/${encodeURIComponent(id)}/air-conditioner/start`));
     const stopButton = button('远程关闭', 'button-stop', () => confirmApiAction('远程关闭', `确认对登机桥 ${id} 执行远程关闭吗？`, `/api/bridges/${encodeURIComponent(id)}/air-conditioner/stop`));
     const releaseButton = button('释放', 'button-release', () => confirmApiAction('释放联动', `确认释放登机桥 ${id} 的远程控制吗？`, `/api/bridges/${encodeURIComponent(id)}/air-conditioner/release`));
     const restartButton = button('重启 IO', 'button-restart', () => confirmApiAction('重启 IO 控制器', `确认重启登机桥 ${id} 的 IO 控制器吗？服务器将再次检查该机位已处于出港后无飞机空闲时段。`, `/api/bridges/${encodeURIComponent(id)}/restart`));
     startButton.disabled = stopButton.disabled = releaseButton.disabled = !online;
     restartButton.disabled = !online || !bridge.IoConnected || bridge.RestartStatus === 'restarting';
-    cells[7].append(
+    actionContainer.append(
       startButton, stopButton, releaseButton,
       button(auto.Enabled ? '关闭联动' : '开启联动', auto.Enabled ? 'button-secondary' : 'button-flight', () => confirmApiAction(auto.Enabled ? '关闭航班联动' : '开启航班联动', `确认${auto.Enabled ? '关闭' : '开启'}登机桥 ${id} 的航班联动自动启停吗？`, `/api/bridges/${encodeURIComponent(id)}/flight-linkage/${auto.Enabled ? 'disable' : 'enable'}`)),
       restartButton,
       button('查看航班', 'button-link', () => showFlights(auto.StandId))
     );
+    cells[7].append(actionContainer);
     row.append(...cells); elements.bridgeRows.append(row);
   }
   elements.bridgeCount.textContent = bridges.length;
@@ -150,12 +152,18 @@ function confirmApiAction(title, message, path) {
   elements.confirmTitle.textContent = title; elements.confirmMessage.textContent = message; elements.confirmDialog.showModal();
 }
 
+function showNotice(title, message) {
+  elements.noticeTitle.textContent = title;
+  elements.noticeMessage.textContent = message;
+  elements.noticeDialog.showModal();
+}
+
 async function executePendingAction() {
   if (!pendingAction) return; const action = pendingAction; pendingAction = null;
   try { await action.run(); showMessage('操作成功。', 'success'); }
   catch (error) {
     showMessage(`操作失败：${error.message}`, 'error');
-    if (action.isRestart) window.alert(`禁止重启 IO 控制器\n\n当前状态：${error.message}\n\n本次未执行远程重启。`);
+    if (action.isRestart) showNotice('禁止重启 IO 控制器', `当前状态：${error.message}\n\n本次未执行远程重启。`);
   }
 }
 
