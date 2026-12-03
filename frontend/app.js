@@ -6,8 +6,7 @@ const elements = {
   saveLinkageSettings: $('#saveLinkageSettings'), enableAllButton: $('#enableAllButton'), disableAllButton: $('#disableAllButton'), allLinkageStatus: $('#allLinkageStatus'), flightDataSource: $('#flightDataSource'),
   enableAutoRestartButton: $('#enableAutoRestartButton'), disableAutoRestartButton: $('#disableAutoRestartButton'), autoRestartStatus: $('#autoRestartStatus'),
   flightTabCount: $('#flightTabCount'), standFilter: $('#standFilter'), clearStandFilter: $('#clearStandFilter'), flightRows: $('#flightRows'), flightTable: $('#flightTable'), flightEmptyState: $('#flightEmptyState'), flightListSource: $('#flightListSource'),
-  bridgesView: $('#bridgesView'), flightsView: $('#flightsView'), confirmDialog: $('#confirmDialog'), confirmTitle: $('#confirmTitle'), confirmMessage: $('#confirmMessage'),
-  noticeDialog: $('#noticeDialog'), noticeTitle: $('#noticeTitle'), noticeMessage: $('#noticeMessage')
+  bridgesView: $('#bridgesView'), flightsView: $('#flightsView'), confirmDialog: $('#confirmDialog'), confirmTitle: $('#confirmTitle'), confirmMessage: $('#confirmMessage')
 };
 
 let refreshInProgress = false;
@@ -149,13 +148,20 @@ async function refresh() {
 
 function confirmApiAction(title, message, path) {
   pendingAction = { isRestart: /\/restart$/.test(path), run: async () => { await apiRequest(path, { method: 'POST' }); await refresh(); } };
+  const cancelButton = elements.confirmDialog.querySelector('[value="cancel"]');
+  const confirmButton = elements.confirmDialog.querySelector('[value="confirm"]');
+  cancelButton.hidden = false; confirmButton.textContent = '确认执行'; confirmButton.className = 'button button-danger';
   elements.confirmTitle.textContent = title; elements.confirmMessage.textContent = message; elements.confirmDialog.showModal();
 }
 
 function showNotice(title, message) {
-  elements.noticeTitle.textContent = title;
-  elements.noticeMessage.textContent = message;
-  elements.noticeDialog.showModal();
+  pendingAction = null;
+  const cancelButton = elements.confirmDialog.querySelector('[value="cancel"]');
+  const confirmButton = elements.confirmDialog.querySelector('[value="confirm"]');
+  cancelButton.hidden = true; confirmButton.textContent = '我知道了'; confirmButton.className = 'button button-primary';
+  elements.confirmTitle.textContent = title;
+  elements.confirmMessage.textContent = message;
+  if (!elements.confirmDialog.open) elements.confirmDialog.showModal();
 }
 
 async function executePendingAction() {
