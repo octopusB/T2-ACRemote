@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light">
   <title>廊道空调远程控制</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=20261203-1">
+  <link rel="stylesheet" href="styles.css?v=20261211-1">
 </head>
 <body>
   <header class="topbar">
@@ -20,6 +20,7 @@
   <nav class="view-tabs" aria-label="主视图">
     <button class="view-tab active" data-view="bridges" type="button">廊桥控制</button>
     <button class="view-tab" data-view="flights" type="button">航班列表 <span id="flightTabCount" class="tab-count">0</span></button>
+    <button class="view-tab" data-view="runtime" type="button">运行时长统计</button>
   </nav>
 
   <main>
@@ -104,6 +105,23 @@
       </section>
     </section>
 
+    <section id="runtimeView" class="view" hidden>
+      <section class="panel" aria-labelledby="runtimeTitle">
+        <div class="section-heading">
+          <div><p class="section-kicker">BRIDGE OPERATING HOURS</p><h2 id="runtimeTitle">登机桥运行时长统计</h2></div>
+          <span class="last-updated">按北京时间自然月、自然年统计</span>
+        </div>
+        <p class="source-note">以IO控制器DI1状态为准；运行中的本次时长会实时计入本月和本年合计。</p>
+        <div id="runtimeEmptyState" class="empty-state" hidden><strong>没有运行统计数据</strong><span>请检查桥配置和数据库读取权限。</span></div>
+        <div class="table-wrap">
+          <table id="runtimeTable">
+            <thead><tr><th>机位/桥</th><th>当前状态</th><th>本次运行</th><th>本月运行时长</th><th>本月次数</th><th>今年运行时长</th><th>今年次数</th></tr></thead>
+            <tbody id="runtimeRows"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
     <section class="safety-note" aria-label="安全提示"><strong>操作安全提示</strong><span>航班联动或手动控制前，必须确认现场无人检修，并遵守机场设备操作规程。</span></section>
   </main>
 
@@ -113,6 +131,6 @@
       <div class="dialog-actions"><button class="button button-secondary" value="cancel">取消</button><button class="button button-danger" value="confirm">确认执行</button></div>
     </form>
   </dialog>
-  <script src="app.js?v=20261203-1" defer></script>
+  <script src="app.js?v=20261211-1" defer></script>
 </body>
 </html>

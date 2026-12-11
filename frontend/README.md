@@ -24,7 +24,8 @@ http://localhost:8080/
 - 每个 Bridge 都有独立的航班联动开关。
 - “查看该机位航班”会跳转航班列表并自动筛选对应机位；275A、275B 会统一筛选 275。
 - “航班列表”展示航班号、机位、航线、预计飞行时间、计划/预计到达时间、动态偏差、状态和更新时间。
-- 当前数据源明确标记为 `MOCK-FLIGHTS`；后续数据库接入在 Server 的 `IFlightDataProvider` 中实现。
+- “运行时长统计”展示每个桥本次、本月和本年的运行时长与运行次数，时间按小时和分钟显示。
+- 航班数据由 Server 从 MongoDB `coll_flight` 读取，运行统计由 `ac_remote_bridge_runtime` 和 `ac_remote_bridge_runtime_monthly` 提供。
 
 ## Server 配置
 

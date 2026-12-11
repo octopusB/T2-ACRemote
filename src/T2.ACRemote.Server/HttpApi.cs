@@ -14,17 +14,19 @@ namespace T2.ACRemote.Server
         private readonly BridgeRegistry _registry;
         private readonly FlightLinkageService _flightLinkage;
         private readonly BridgeRestartService _restartService;
+        private readonly BridgeRuntimeService _runtimeService;
         private readonly HttpListener _listener = new HttpListener();
         private readonly string _apiKey;
         private readonly HashSet<string> _allowedOrigins;
         private readonly int _defaultLease;
         private Thread _thread;
 
-        public HttpApi(BridgeRegistry registry, FlightLinkageService flightLinkage, BridgeRestartService restartService, string prefix, string apiKey, string allowedOrigins, int defaultLease)
+        public HttpApi(BridgeRegistry registry, FlightLinkageService flightLinkage, BridgeRestartService restartService, BridgeRuntimeService runtimeService, string prefix, string apiKey, string allowedOrigins, int defaultLease)
         {
             _registry = registry;
             _flightLinkage = flightLinkage;
             _restartService = restartService;
+            _runtimeService = runtimeService;
             _apiKey = apiKey;
             _allowedOrigins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var origin in (allowedOrigins ?? string.Empty).Split(','))
@@ -84,6 +86,11 @@ namespace T2.ACRemote.Server
                 if (path.Equals("api/restarts", StringComparison.OrdinalIgnoreCase) && context.Request.HttpMethod == "GET")
                 {
                     WriteJson(context, 200, _restartService.Snapshot());
+                    return;
+                }
+                if (path.Equals("api/runtime-statistics", StringComparison.OrdinalIgnoreCase) && context.Request.HttpMethod == "GET")
+                {
+                    WriteJson(context, 200, _runtimeService.Statistics(DateTime.UtcNow));
                     return;
                 }
                 if (path.Equals("api/restarts/automatic/enable", StringComparison.OrdinalIgnoreCase) && context.Request.HttpMethod == "POST")

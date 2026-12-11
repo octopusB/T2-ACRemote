@@ -18,6 +18,7 @@ namespace T2.ACRemote.Tests
             RestartRejectedDuringTurnaround(); RestartAllowedAfterDeparture(); RestartRejectedAfterArrivalWithoutDeparture();
             RestartWithoutHistoryIsDue(); RestartBefore24HoursIsNotDue(); RestartAt24HoursIsDue();
             RegisteredConfigurationRoundTrip(); OfflineConfiguredBridgeIsListed();
+            RuntimeWithinMonthIsOneSegment(); RuntimeAcrossMonthIsSplitInChinaTime();
             Console.WriteLine("PASS: " + _tests + " safety-state tests");
         }
         private static void StartWhenStopped() { var f = new Fake(); var r = Controller(f).Apply(C(ControlMode.RemoteStart)); Yes(r.Success && f.Do1 && !f.Do2, "remote start"); }
@@ -82,6 +83,22 @@ namespace T2.ACRemote.Tests
         }
         private static void RegisteredConfigurationRoundTrip() { var x = new RegisteredMessage { BridgeId = "277A", StandId = "277", TransportMethod = "serial port", SerialPortName = "COM4" }; var y = Json.Deserialize<RegisteredMessage>(Json.Serialize(x)); Yes(y.BridgeId == "277A" && y.TransportMethod == "serial port" && y.SerialPortName == "COM4", "registered bridge configuration"); }
         private static void OfflineConfiguredBridgeIsListed() { var registry = new BridgeRegistry(new Configs()); var status = registry.Statuses()[0]; Yes(status.BridgeId == "277A" && status.StandId == "277" && !status.Online && status.TransportMethod == "serial port", "offline configured bridge listing"); }
+        private static void RuntimeWithinMonthIsOneSegment()
+        {
+            var zone = ChinaTimeZone();
+            var start = new DateTime(2026, 12, 11, 1, 0, 0, DateTimeKind.Utc);
+            var segments = BridgeRuntimeService.SplitByLocalMonth(start, start.AddMinutes(95), zone);
+            Yes(segments.Count == 1 && segments[0].Year == 2026 && segments[0].Month == 12 && segments[0].DurationSeconds == 5700, "runtime single month segment");
+        }
+        private static void RuntimeAcrossMonthIsSplitInChinaTime()
+        {
+            var zone = ChinaTimeZone();
+            var start = new DateTime(2026, 12, 31, 15, 50, 0, DateTimeKind.Utc); // 北京时间 23:50
+            var end = new DateTime(2026, 12, 31, 16, 20, 0, DateTimeKind.Utc);   // 北京时间次日 00:20
+            var segments = BridgeRuntimeService.SplitByLocalMonth(start, end, zone);
+            Yes(segments.Count == 2 && segments[0].DurationSeconds == 600 && segments[1].DurationSeconds == 1200 && segments[1].Year == 2027 && segments[1].Month == 1, "runtime split at China month boundary");
+        }
+        private static TimeZoneInfo ChinaTimeZone() { try { return TimeZoneInfo.FindSystemTimeZoneById("China Standard Time"); } catch { return TimeZoneInfo.FindSystemTimeZoneById("Asia/Shanghai"); } }
         private static AirConditionerController Controller(Fake f) { return new AirConditionerController(f, "B1"); }
         private static CommandMessage C(ControlMode mode) { return new CommandMessage { RequestId = Guid.NewGuid().ToString(), Mode = mode, LeaseSeconds = 60 }; }
         private static void Yes(bool condition, string name) { _tests++; if (!condition) throw new Exception("FAILED: " + name); }

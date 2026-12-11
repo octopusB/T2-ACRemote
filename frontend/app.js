@@ -6,7 +6,8 @@ const elements = {
   saveLinkageSettings: $('#saveLinkageSettings'), enableAllButton: $('#enableAllButton'), disableAllButton: $('#disableAllButton'), allLinkageStatus: $('#allLinkageStatus'), flightDataSource: $('#flightDataSource'),
   enableAutoRestartButton: $('#enableAutoRestartButton'), disableAutoRestartButton: $('#disableAutoRestartButton'), autoRestartStatus: $('#autoRestartStatus'),
   flightTabCount: $('#flightTabCount'), standFilter: $('#standFilter'), clearStandFilter: $('#clearStandFilter'), flightRows: $('#flightRows'), flightTable: $('#flightTable'), flightEmptyState: $('#flightEmptyState'), flightListSource: $('#flightListSource'),
-  bridgesView: $('#bridgesView'), flightsView: $('#flightsView'), confirmDialog: $('#confirmDialog'), confirmTitle: $('#confirmTitle'), confirmMessage: $('#confirmMessage')
+  bridgesView: $('#bridgesView'), flightsView: $('#flightsView'), runtimeView: $('#runtimeView'), runtimeRows: $('#runtimeRows'), runtimeTable: $('#runtimeTable'), runtimeEmptyState: $('#runtimeEmptyState'),
+  confirmDialog: $('#confirmDialog'), confirmTitle: $('#confirmTitle'), confirmMessage: $('#confirmMessage')
 };
 
 let refreshInProgress = false;
@@ -16,6 +17,7 @@ let bridges = [];
 let flights = [];
 let linkage = { Settings: {}, Bridges: [], DataSource: '' };
 let restarts = { AutomaticEnabled: false, LatestRecords: [] };
+let runtimeStatistics = [];
 
 function normalizedBase() { return elements.apiBase.value.trim().replace(/\/+$/, ''); }
 function showMessage(text, type = '') { elements.message.textContent = text; elements.message.className = `message ${type}`.trim(); }
@@ -41,6 +43,11 @@ function isDeparture(flight) { return String(flight.Direction || '').toUpperCase
 function scheduledTime(flight) { return isDeparture(flight) ? flight.ScheduledDepartureUtc : flight.ScheduledArrivalUtc; }
 function estimatedTime(flight) { return isDeparture(flight) ? flight.EstimatedDepartureUtc : flight.EstimatedArrivalUtc; }
 function deviationMinutes(flight) { return Math.round((parseServerDate(estimatedTime(flight)) - parseServerDate(scheduledTime(flight))) / 60000); }
+function formatDuration(seconds) {
+  const totalMinutes = Math.max(0, Math.floor(Number(seconds || 0) / 60));
+  const hours = Math.floor(totalMinutes / 60), minutes = totalMinutes % 60;
+  return `${hours}小时${minutes}分钟`;
+}
 
 function renderBridges() {
   elements.bridgeRows.replaceChildren();
@@ -119,6 +126,24 @@ function renderFlights() {
   elements.flightTabCount.textContent = flights.length;
 }
 
+function renderRuntimeStatistics() {
+  elements.runtimeRows.replaceChildren();
+  elements.runtimeTable.hidden = runtimeStatistics.length === 0;
+  elements.runtimeEmptyState.hidden = runtimeStatistics.length !== 0;
+  for (const item of runtimeStatistics) {
+    const row = document.createElement('tr');
+    const id = document.createElement('td');
+    const idBlock = document.createElement('div'); idBlock.className = 'bridge-id';
+    const strong = document.createElement('strong'); strong.textContent = item.BridgeId || '—';
+    const small = document.createElement('small'); small.textContent = `机位 ${item.StandId || '—'}`;
+    idBlock.append(strong, small); id.append(idBlock); row.append(id);
+    const status = document.createElement('td'); status.append(badge(item.IsRunning ? '运行中' : '已停止', item.IsRunning ? 'badge-on' : 'badge-off')); row.append(status);
+    const values = [item.IsRunning ? formatDuration(item.CurrentRunDurationSeconds) : '—', formatDuration(item.MonthDurationSeconds), `${item.MonthRunCount || 0} 次`, formatDuration(item.YearDurationSeconds), `${item.YearRunCount || 0} 次`];
+    for (const value of values) { const cell = document.createElement('td'); cell.textContent = value; row.append(cell); }
+    elements.runtimeRows.append(row);
+  }
+}
+
 function renderLinkage() {
   const settings = linkage.Settings || {};
   if (!linkageSettingsDirty) {
@@ -138,8 +163,8 @@ async function refresh() {
   if (!elements.apiKey.value.trim()) { showMessage('请输入 API Key 后再刷新。', 'error'); return; }
   refreshInProgress = true; elements.refreshButton.disabled = true;
   try {
-    [bridges, linkage, flights, restarts] = await Promise.all([apiRequest('/api/bridges'), apiRequest('/api/flight-linkage'), apiRequest('/api/flights'), apiRequest('/api/restarts')]);
-    renderLinkage(); renderBridges(); renderFlightFilter(); renderFlights();
+    [bridges, linkage, flights, restarts, runtimeStatistics] = await Promise.all([apiRequest('/api/bridges'), apiRequest('/api/flight-linkage'), apiRequest('/api/flights'), apiRequest('/api/restarts'), apiRequest('/api/runtime-statistics')]);
+    renderLinkage(); renderBridges(); renderFlightFilter(); renderFlights(); renderRuntimeStatistics();
     elements.lastUpdated.textContent = `最后刷新：${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
     setConnection('online', '服务器已连接'); showMessage(`刷新成功：${bridges.length} 台工控机，${flights.length} 个航班。`, 'success');
   } catch (error) { setConnection('error', '连接异常'); showMessage(`刷新失败：${error.message}`, 'error'); }
@@ -175,7 +200,10 @@ async function executePendingAction() {
 
 function switchView(name) {
   const flightsVisible = name === 'flights';
-  elements.bridgesView.hidden = flightsVisible; elements.flightsView.hidden = !flightsVisible;
+  const runtimeVisible = name === 'runtime';
+  elements.bridgesView.hidden = flightsVisible || runtimeVisible;
+  elements.flightsView.hidden = !flightsVisible;
+  elements.runtimeView.hidden = !runtimeVisible;
   document.querySelectorAll('.view-tab').forEach(tab => tab.classList.toggle('active', tab.dataset.view === name));
 }
 function showFlights(standId) { switchView('flights'); elements.standFilter.value = standId; renderFlights(); document.querySelector('#flightsTitle').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
