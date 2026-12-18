@@ -20,11 +20,13 @@ namespace T2.ACRemote.Server
         private int _stopAfterMinutes;
         private IList<FlightRecord> _flights = new List<FlightRecord>();
         private DateTime _flightsUpdatedUtc;
+        private readonly int _pollIntervalMilliseconds;
 
-        public FlightLinkageService(BridgeRegistry registry, IFlightDataProvider provider, int startBeforeMinutes, int stopAfterMinutes)
+        public FlightLinkageService(BridgeRegistry registry, IFlightDataProvider provider, int startBeforeMinutes, int stopAfterMinutes, int pollSeconds = 20)
         {
             _registry = registry;
             _provider = provider;
+            _pollIntervalMilliseconds = Math.Max(5, pollSeconds) * 1000;
             UpdateSettings(startBeforeMinutes, stopAfterMinutes);
         }
 
@@ -125,6 +127,27 @@ namespace T2.ACRemote.Server
             var query = _flights.AsEnumerable();
             if (!string.IsNullOrWhiteSpace(standId)) query = query.Where(x => string.Equals(x.StandId, NormalizeStandId(standId), StringComparison.OrdinalIgnoreCase));
             return query.OrderBy(OperationTime).ToList();
+        }
+
+        public FlightPage FlightsPage(string standId, int page, int pageSize, DateTime utcNow)
+        {
+            page = Math.Max(1, page);
+            pageSize = Math.Max(1, Math.Min(200, pageSize));
+            var from = utcNow.AddHours(-12);
+            var to = utcNow.AddHours(24);
+            var query = _flights.ToList().Where(x => OperationTime(x) >= from && OperationTime(x) <= to);
+            if (!string.IsNullOrWhiteSpace(standId))
+                query = query.Where(x => string.Equals(x.StandId, NormalizeStandId(standId), StringComparison.OrdinalIgnoreCase));
+            var ordered = query.OrderBy(OperationTime).ToList();
+            var total = ordered.Count;
+            var maxPage = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
+            if (page > maxPage) page = maxPage;
+            return new FlightPage
+            {
+                Total = total, Page = page, PageSize = pageSize,
+                Items = ordered.Skip((page - 1) * pageSize).Take(pageSize).ToList(),
+                UpdatedUtc = _flightsUpdatedUtc, DataSource = _provider.Name
+            };
         }
 
         public bool IsEnabled(string bridgeId)
@@ -238,7 +261,7 @@ namespace T2.ACRemote.Server
             {
                 try { Tick(DateTime.UtcNow); }
                 catch (Exception ex) { Console.WriteLine("{0:O} 航班联动调度异常: {1}", DateTime.UtcNow, ex.Message); }
-                for (var i = 0; i < 10 && !_stopping; i++) Thread.Sleep(500);
+                for (var waited = 0; waited < _pollIntervalMilliseconds && !_stopping; waited += 500) Thread.Sleep(500);
             }
         }
 
@@ -281,6 +304,8 @@ namespace T2.ACRemote.Server
             try
             {
                 var mode = shouldRun ? ControlMode.RemoteStart : ControlMode.RemoteStop;
+                if (mode == ControlMode.RemoteStop)
+                    _registry.NoteRemoteStop(automation.BridgeId, "automatic", "航班保障窗口结束，航班联动自动关闭廊道空调。", now);
                 var result = session.Send(mode, 3600, 5000);
                 automation.LastAction = shouldRun ? "自动开启" : "自动关闭";
                 automation.LastActionUtc = now;

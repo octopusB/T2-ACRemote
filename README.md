@@ -12,6 +12,7 @@ MongoDB 航班/桥配置 -> Server API <- 长连接/HMAC -> 工控机中转程�
 - 工控机轮询 DI1，通过 DO1 控制新增并联启动回路，通过 DO2 控制串联于原启动回路的常闭继电器。
 - Server 从 MongoDB `ac_remote_bridge_config` 读取全部桥，通过工控机来源 IP 匹配桥号、机位和传输方式；数据库中的离线桥也会显示在页面。
 - 航班联动服务从 MongoDB `coll_flight` 读取进港和出港航班，根据 `stand`、`st`、`et` 自动启停；优先用 `FLID/AFID` 及机号关联过站航班，从进港前持续保持到对应出港后。桥与机位关系以桥配置集合为准。
+- 航班调度默认每 `20` 秒读取一次MongoDB，可通过 `--FlightPollSeconds` 调整；前端航班列表仅在打开对应页面时加载，每页50条并每30秒刷新，桥和IO状态仍每3秒刷新。
 - 通信帧使用 HMAC-SHA256 验证，HTTP API 使用 `X-Api-Key`。生产环境仍应部署在机场专网/VPN 内，并在反向代理终止 HTTPS。
 
 ## 登机桥运行时长统计
@@ -21,6 +22,8 @@ MongoDB 航班/桥配置 -> Server API <- 长连接/HMAC -> 工控机中转程�
 - 数据库统一保存 UTC，月度和年度边界按北京时间计算；跨月运行会自动拆分到对应月份，页面以“小时/分钟”显示。
 - 工控机或 IO 断线不会直接结束计时。恢复后 DI1 仍为运行则延续原记录；首次有效状态为停止时结束遗留记录并标记异常原因。
 - `GET /api/runtime-statistics` 返回所有已配置桥的当月、当年及当前运行统计，正在运行的未结算时长会实时计入结果。
+- 当登机桥仍在运行且远程关闭空调成功、DO2回读为切断时，系统在当前运行记录的 `savingSegments` 中开始节省计时；手动关闭标记为 `manual`，航班联动关闭标记为 `automatic`。
+- 登机桥停止或DO2提前释放时结束节省区间。累计节省秒数写入明细的 `savedDurationSeconds`，并按北京时间拆分汇总到月度记录的同名字段；统计页面显示本次、本月和今年节省时长。
 
 ## 航班联动
 
@@ -94,7 +97,7 @@ python -m http.server 8080 --directory frontend
 
 访问 `http://localhost:8080/`，填写 Server API 地址与 API Key。Server 默认允许 `10.1.3.5:8080` 以及本机 `localhost/127.0.0.1` 的 `8080`、`18080` 端口跨域访问，并支持浏览器私有网络访问预检；部署到其他地址时，通过 `--AllowedOrigins=来源1,来源2` 明确配置允许来源。
 
-前端包含“廊桥控制”“航班列表”和“运行时长统计”三个视图。在廊桥列表点击“查看该机位航班”会跳转到航班列表并自动筛选机位；例如 275A、275B 均筛选为 275。
+前端包含“廊桥控制”“航班列表”和“运行时长统计”三个视图。在廊桥列表点击“查看该机位航班”会跳转到航班列表并自动筛选机位；例如 275A、275B 均筛选为 275。航班列表按需加载和分页，浏览器标签进入后台时暂停自动刷新。
 
 ## 配置与运行
 
@@ -109,6 +112,12 @@ python -m http.server 8080 --directory frontend
    默认业务库和认证库均为 `monitor_t2`，等价于连接串 `mongodb://账号:密码@10.1.11.102:27017/monitor_t2`。如果账号实际创建在 `admin` 库，可追加 `--MongoAuthDatabase=admin` 覆盖。
 
    当前 MongoDB Server 为 `3.4.x`（wire version 5），因此 Server 固定使用最后仍支持该服务端版本的 C# Driver `2.13.3`。该旧驱动存在 NuGet 安全公告，应用必须限制在机场专网并使用最小权限数据库账号；账号除读取航班和桥配置外，还必须对 `ac_remote_bridge_restart`、`ac_remote_bridge_runtime` 和 `ac_remote_bridge_runtime_monthly` 具有 `find/insert/update` 权限。建议后续升级 MongoDB Server，再同步升级驱动。
+
+   为避免航班轮询扫描大量文档，建议在Studio 3T中确认并创建以下索引（已有等效索引时不要重复创建）：
+
+   ```javascript
+   db.coll_flight.createIndex({ sign_io: 1, st: 1 })
+   ```
 3. 再在各工控机启动 `T2.ACRemote.Bridge.exe`。服务器根据连接来源 IP 匹配数据库配置，不再依赖工控机本地 BridgeId。
 4. 需要修改参数时，在 Windows 快捷方式“目标”末尾追加 `--名称=值`，或者设置同名的 `T2AC_名称` 环境变量。例如：
 
@@ -136,8 +145,8 @@ Invoke-RestMethod http://server:19002/api/bridges -Headers $headers
 Invoke-RestMethod -Method Post http://server:19002/api/bridges/275/air-conditioner/start -Headers $headers
 Invoke-RestMethod -Method Post http://server:19002/api/bridges/275/air-conditioner/stop -Headers $headers
 Invoke-RestMethod -Method Post http://server:19002/api/bridges/275/air-conditioner/release -Headers $headers
-Invoke-RestMethod http://server:19002/api/flights -Headers $headers
-Invoke-RestMethod http://server:19002/api/flights?stand=275 -Headers $headers
+Invoke-RestMethod 'http://server:19002/api/flights?page=1&pageSize=50' -Headers $headers
+Invoke-RestMethod 'http://server:19002/api/flights?stand=275&page=1&pageSize=50' -Headers $headers
 Invoke-RestMethod http://server:19002/api/flight-linkage -Headers $headers
 Invoke-RestMethod -Method Post http://server:19002/api/bridges/275/flight-linkage/enable -Headers $headers
 Invoke-RestMethod -Method Post http://server:19002/api/flight-linkage/all/enable -Headers $headers

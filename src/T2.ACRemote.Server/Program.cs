@@ -25,6 +25,7 @@ namespace T2.ACRemote.Server
                 { "DefaultLeaseSeconds", "300" },
                 { "FlightStartBeforeMinutes", "15" },
                 { "FlightStopAfterMinutes", "20" },
+                { "FlightPollSeconds", "20" },
                 { "RestartIntervalHours", "24" },
                 { "RestartTimeoutSeconds", "120" },
                 { "MongoHost", "10.1.11.102" },
@@ -52,7 +53,7 @@ namespace T2.ACRemote.Server
             var acceptThread = new Thread(() => AcceptBridges(bridgeListener, registry)) { IsBackground = true };
             acceptThread.Start();
             IFlightDataProvider flightProvider = new MongoFlightDataProvider(database, Get("FlightCollection"));
-            var flightLinkage = new FlightLinkageService(registry, flightProvider, GetInt("FlightStartBeforeMinutes"), GetInt("FlightStopAfterMinutes"));
+            var flightLinkage = new FlightLinkageService(registry, flightProvider, GetInt("FlightStartBeforeMinutes"), GetInt("FlightStopAfterMinutes"), GetInt("FlightPollSeconds"));
             flightLinkage.Start();
             var restartStore = new MongoBridgeRestartStore(database, Get("BridgeRestartCollection"));
             var restartService = new BridgeRestartService(registry, flightLinkage, restartStore, GetInt("RestartIntervalHours"), GetInt("RestartTimeoutSeconds"));
@@ -108,7 +109,7 @@ namespace T2.ACRemote.Server
             Console.WriteLine("示例:");
             Console.WriteLine("  T2.ACRemote.Server.exe --SharedSecret=至少16位密钥 --ApiKey=管理密钥");
             Console.WriteLine("MongoDB 密码建议通过环境变量 T2AC_MONGOPASSWORD 配置。");
-            Console.WriteLine("可用参数: BridgeListenPort, HttpPrefix, SharedSecret, ApiKey, AllowedOrigins, DefaultLeaseSeconds, FlightStartBeforeMinutes, FlightStopAfterMinutes, RestartIntervalHours, RestartTimeoutSeconds, MongoHost, MongoPort, MongoDatabase, MongoAuthDatabase, MongoUser, MongoPassword, FlightCollection, BridgeConfigCollection, BridgeRestartCollection, BridgeRuntimeCollection, BridgeRuntimeMonthlyCollection, BridgeRuntimeDebounceSeconds");
+            Console.WriteLine("可用参数: BridgeListenPort, HttpPrefix, SharedSecret, ApiKey, AllowedOrigins, DefaultLeaseSeconds, FlightStartBeforeMinutes, FlightStopAfterMinutes, FlightPollSeconds, RestartIntervalHours, RestartTimeoutSeconds, MongoHost, MongoPort, MongoDatabase, MongoAuthDatabase, MongoUser, MongoPassword, FlightCollection, BridgeConfigCollection, BridgeRestartCollection, BridgeRuntimeCollection, BridgeRuntimeMonthlyCollection, BridgeRuntimeDebounceSeconds");
         }
     }
 }

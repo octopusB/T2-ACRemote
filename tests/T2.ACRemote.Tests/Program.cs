@@ -19,6 +19,8 @@ namespace T2.ACRemote.Tests
             RestartWithoutHistoryIsDue(); RestartBefore24HoursIsNotDue(); RestartAt24HoursIsDue();
             RegisteredConfigurationRoundTrip(); OfflineConfiguredBridgeIsListed();
             RuntimeWithinMonthIsOneSegment(); RuntimeAcrossMonthIsSplitInChinaTime();
+            SavingStartsOnDo2AndEndsOnBridgeStop(); SavingEndsWhenDo2IsReleased();
+            LinkageSnapshotOmitsDuplicateFlights(); FlightPageRoundTrip();
             Console.WriteLine("PASS: " + _tests + " safety-state tests");
         }
         private static void StartWhenStopped() { var f = new Fake(); var r = Controller(f).Apply(C(ControlMode.RemoteStart)); Yes(r.Success && f.Do1 && !f.Do2, "remote start"); }
@@ -99,11 +101,59 @@ namespace T2.ACRemote.Tests
             Yes(segments.Count == 2 && segments[0].DurationSeconds == 600 && segments[1].DurationSeconds == 1200 && segments[1].Year == 2027 && segments[1].Month == 1, "runtime split at China month boundary");
         }
         private static TimeZoneInfo ChinaTimeZone() { try { return TimeZoneInfo.FindSystemTimeZoneById("China Standard Time"); } catch { return TimeZoneInfo.FindSystemTimeZoneById("Asia/Shanghai"); } }
+        private static void SavingStartsOnDo2AndEndsOnBridgeStop()
+        {
+            var store = new RuntimeStore(); var service = new BridgeRuntimeService(store, new Configs(), 0);
+            var start = new DateTime(2026, 12, 11, 1, 0, 0, DateTimeKind.Utc);
+            service.Observe(RuntimeStatus(true, false, start)); service.Observe(RuntimeStatus(true, false, start.AddSeconds(1)));
+            service.NoteRemoteStop("277A", "manual", "test", null, start.AddMinutes(10));
+            service.Observe(RuntimeStatus(true, true, start.AddMinutes(10).AddSeconds(1)));
+            service.Observe(RuntimeStatus(false, false, start.AddMinutes(40))); service.Observe(RuntimeStatus(false, false, start.AddMinutes(40).AddSeconds(1)));
+            Yes(store.Completed && store.SavedSeconds == 1799 && store.SavingMethod == "manual" && store.MonthlySavedSeconds == 1799, "saving ends with bridge stop");
+        }
+        private static void SavingEndsWhenDo2IsReleased()
+        {
+            var store = new RuntimeStore(); var service = new BridgeRuntimeService(store, new Configs(), 0);
+            var start = new DateTime(2026, 12, 11, 1, 0, 0, DateTimeKind.Utc);
+            service.Observe(RuntimeStatus(true, false, start)); service.Observe(RuntimeStatus(true, false, start.AddSeconds(1)));
+            service.NoteRemoteStop("277A", "automatic", "test", null, start.AddMinutes(5));
+            service.Observe(RuntimeStatus(true, true, start.AddMinutes(5).AddSeconds(1)));
+            service.Observe(RuntimeStatus(true, false, start.AddMinutes(20)));
+            Yes(!store.Completed && store.SavedSeconds == 899 && store.SavingMethod == "automatic", "saving ends when DO2 is released");
+        }
+        private static BridgeStatus RuntimeStatus(bool running, bool do2, DateTime utc) { return new BridgeStatus { BridgeId = "277A", IoConnected = true, BridgeRunning = running, Do2CutOriginal = do2, UpdatedUtc = utc }; }
+        private static void LinkageSnapshotOmitsDuplicateFlights()
+        {
+            var state = new BridgeFlightLinkageState { BridgeId = "277A", RelevantFlights = new List<FlightRecord> { Flight("A", DateTime.UtcNow, "F1", null, "B1") } };
+            Yes(!Json.Serialize(state).Contains("RelevantFlights"), "linkage API omits duplicated flight details");
+        }
+        private static void FlightPageRoundTrip()
+        {
+            var now = DateTime.UtcNow;
+            var flight = Flight("D", now, "F2", null, "B2");
+            flight.ScheduledArrivalUtc = now; flight.EstimatedArrivalUtc = now;
+            flight.ScheduledDepartureUtc = now; flight.EstimatedDepartureUtc = now; flight.UpdatedUtc = now;
+            var page = new FlightPage { Total = 51, Page = 2, PageSize = 50, Items = new List<FlightRecord> { flight }, UpdatedUtc = now };
+            var copy = Json.Deserialize<FlightPage>(Json.Serialize(page));
+            Yes(copy.Total == 51 && copy.Page == 2 && copy.PageSize == 50 && copy.Items.Count == 1, "flight pagination contract");
+        }
         private static AirConditionerController Controller(Fake f) { return new AirConditionerController(f, "B1"); }
         private static CommandMessage C(ControlMode mode) { return new CommandMessage { RequestId = Guid.NewGuid().ToString(), Mode = mode, LeaseSeconds = 60 }; }
         private static void Yes(bool condition, string name) { _tests++; if (!condition) throw new Exception("FAILED: " + name); }
         private sealed class Fake : IIoController { public bool Di1; public bool Do1; public bool Do2; public bool Restarted; public bool ReadBridgeRunning() { return Di1; } public bool ReadOutput(int i) { return i == 1 ? Do1 : Do2; } public void WriteOutput(int i, bool v) { if (i == 1) Do1 = v; else if (i == 2) Do2 = v; } public void Restart() { Restarted = true; } }
         private sealed class Configs : IBridgeConfigurationProvider { public IList<BridgeConfiguration> GetConfigurations() { return new List<BridgeConfiguration> { new BridgeConfiguration { BridgeId = "277A", StandId = "277", TransportMethod = "serial port", IpAddress = "10.1.2.82" } }; } public BridgeConfiguration FindByIp(string ipAddress) { return GetConfigurations()[0]; } }
+        private sealed class RuntimeStore : IBridgeRuntimeStore
+        {
+            public BridgeRuntimeRecord Open; public bool Completed; public long SavedSeconds; public long MonthlySavedSeconds; public string SavingMethod;
+            public BridgeRuntimeRecord GetOpen(string bridgeId) { return Open; }
+            public BridgeRuntimeRecord Start(string bridgeId, string standId, DateTime startUtc) { return Open = new BridgeRuntimeRecord { Id = "507f1f77bcf86cd799439011", BridgeId = bridgeId, StandId = standId, StartUtc = startUtc, Status = "running" }; }
+            public void Complete(BridgeRuntimeRecord record, DateTime endUtc, bool abnormal, string abnormalReason) { Completed = true; Open = null; }
+            public void AddMonthly(string bridgeId, string standId, int year, int month, long durationSeconds, int runCount, DateTime firstUtc, DateTime lastUtc) { }
+            public void StartSaving(BridgeRuntimeRecord record, DateTime startUtc, string method, string reason, string commandId) { record.SavingStartedUtc = startUtc; record.SavingMethod = method; SavingMethod = method; }
+            public void CompleteSaving(BridgeRuntimeRecord record, DateTime endUtc, string endSource, bool abnormal, string abnormalReason) { SavedSeconds += (long)(endUtc - record.SavingStartedUtc.Value).TotalSeconds; record.SavingStartedUtc = null; }
+            public void AddMonthlySaving(string bridgeId, string standId, int year, int month, long durationSeconds, int savingCount, DateTime firstUtc, DateTime lastUtc) { MonthlySavedSeconds += durationSeconds; }
+            public IList<BridgeRuntimeMonthlyRecord> GetMonthly(int year) { return new List<BridgeRuntimeMonthlyRecord>(); }
+        }
     }
 }
 

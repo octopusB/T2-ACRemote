@@ -103,7 +103,10 @@ namespace T2.ACRemote.Server
                 }
                 if (path.Equals("api/flights", StringComparison.OrdinalIgnoreCase) && context.Request.HttpMethod == "GET")
                 {
-                    WriteJson(context, 200, _flightLinkage.Flights(context.Request.QueryString["stand"]));
+                    int page, pageSize;
+                    if (!int.TryParse(context.Request.QueryString["page"], out page)) page = 1;
+                    if (!int.TryParse(context.Request.QueryString["pageSize"], out pageSize)) pageSize = 50;
+                    WriteJson(context, 200, _flightLinkage.FlightsPage(context.Request.QueryString["stand"], page, pageSize, DateTime.UtcNow));
                     return;
                 }
                 if (path.Equals("api/flight-linkage", StringComparison.OrdinalIgnoreCase) && context.Request.HttpMethod == "GET")
@@ -163,6 +166,8 @@ namespace T2.ACRemote.Server
                     var lease = _defaultLease;
                     int supplied;
                     if (int.TryParse(context.Request.QueryString["leaseSeconds"], out supplied)) lease = supplied;
+                    if (mode == ControlMode.RemoteStop)
+                        _runtimeService.NoteRemoteStop(session.BridgeId, "manual", "用户手动远程关闭廊道空调。", null, DateTime.UtcNow);
                     var result = session.Send(mode, lease, 5000);
                     WriteJson(context, result.Success ? 200 : 409, result);
                     return;

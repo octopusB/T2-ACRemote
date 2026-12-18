@@ -102,6 +102,11 @@
             <tbody id="flightRows"></tbody>
           </table>
         </div>
+        <div id="flightPagination" class="pagination" hidden>
+          <button id="previousFlightPage" class="button button-secondary" type="button">上一页</button>
+          <span id="flightPageInfo">第 1 / 1 页</span>
+          <button id="nextFlightPage" class="button button-secondary" type="button">下一页</button>
+        </div>
       </section>
     </section>
 
@@ -115,7 +120,7 @@
         <div id="runtimeEmptyState" class="empty-state" hidden><strong>没有运行统计数据</strong><span>请检查桥配置和数据库读取权限。</span></div>
         <div class="table-wrap">
           <table id="runtimeTable">
-            <thead><tr><th>机位/桥</th><th>当前状态</th><th>本次运行</th><th>本月运行时长</th><th>本月次数</th><th>今年运行时长</th><th>今年次数</th></tr></thead>
+            <thead><tr><th>机位/桥</th><th>当前状态</th><th>本次运行</th><th>本次节省</th><th>本月运行时长</th><th>本月节省</th><th>本月次数</th><th>今年运行时长</th><th>今年节省</th><th>今年次数</th></tr></thead>
             <tbody id="runtimeRows"></tbody>
           </table>
         </div>
@@ -131,6 +136,6 @@
       <div class="dialog-actions"><button class="button button-secondary" value="cancel">取消</button><button class="button button-danger" value="confirm">确认执行</button></div>
     </form>
   </dialog>
-  <script src="app.js?v=20261211-1" defer></script>
+  <script src="app.js?v=20261218-1" defer></script>
 </body>
 </html>

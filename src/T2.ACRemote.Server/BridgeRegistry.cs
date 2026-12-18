@@ -21,6 +21,10 @@ namespace T2.ACRemote.Server
         public BridgeConfiguration FindConfigurationByIp(string ipAddress) { return _configurations.FindByIp(ipAddress); }
         public string GetStandId(string bridgeId) { return _configurations.GetConfigurations().Where(x => string.Equals(x.BridgeId, bridgeId, StringComparison.OrdinalIgnoreCase)).Select(x => x.StandId).FirstOrDefault(); }
         public IList<string> BridgeIds() { return _configurations.GetConfigurations().Select(x => x.BridgeId).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x).ToList(); }
+        public void NoteRemoteStop(string bridgeId, string method, string reason, DateTime utcNow)
+        {
+            if (_runtimeService != null) _runtimeService.NoteRemoteStop(bridgeId, method, reason, null, utcNow);
+        }
         public void UpdateStatus(BridgeSession session, BridgeStatus status)
         {
             if (status == null) return;

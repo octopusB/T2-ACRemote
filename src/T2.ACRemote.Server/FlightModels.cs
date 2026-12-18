@@ -60,7 +60,8 @@ namespace T2.ACRemote.Server
         [DataMember(Order = 6)] public string LastAction { get; set; }
         [DataMember(Order = 7)] public DateTime? LastActionUtc { get; set; }
         [DataMember(Order = 8)] public string LastError { get; set; }
-        [DataMember(Order = 9)] public IList<FlightRecord> RelevantFlights { get; set; }
+        // Internal scheduling data. Do not duplicate flight details in every bridge API item.
+        [IgnoreDataMember] public IList<FlightRecord> RelevantFlights { get; set; }
     }
 
     [DataContract]
@@ -71,5 +72,16 @@ namespace T2.ACRemote.Server
         [DataMember(Order = 3)] public int FlightCount { get; set; }
         [DataMember(Order = 4)] public DateTime FlightsUpdatedUtc { get; set; }
         [DataMember(Order = 5)] public string DataSource { get; set; }
+    }
+
+    [DataContract]
+    public sealed class FlightPage
+    {
+        [DataMember(Order = 1)] public int Total { get; set; }
+        [DataMember(Order = 2)] public int Page { get; set; }
+        [DataMember(Order = 3)] public int PageSize { get; set; }
+        [DataMember(Order = 4)] public IList<FlightRecord> Items { get; set; }
+        [DataMember(Order = 5)] public DateTime UpdatedUtc { get; set; }
+        [DataMember(Order = 6)] public string DataSource { get; set; }
     }
 }

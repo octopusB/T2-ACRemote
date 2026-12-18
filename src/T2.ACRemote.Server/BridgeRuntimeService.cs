@@ -19,6 +19,11 @@ namespace T2.ACRemote.Server
         public string Status { get; set; }
         public bool Abnormal { get; set; }
         public string AbnormalReason { get; set; }
+        public long SavedDurationSeconds { get; set; }
+        public int SavingCount { get; set; }
+        public DateTime? SavingStartedUtc { get; set; }
+        public string SavingMethod { get; set; }
+        public string SavingReason { get; set; }
     }
 
     public sealed class BridgeRuntimeMonthlyRecord
@@ -29,6 +34,8 @@ namespace T2.ACRemote.Server
         public int Month { get; set; }
         public long DurationSeconds { get; set; }
         public int RunCount { get; set; }
+        public long SavedDurationSeconds { get; set; }
+        public int SavingCount { get; set; }
     }
 
     [DataContract]
@@ -44,6 +51,13 @@ namespace T2.ACRemote.Server
         [DataMember(Order = 8)] public DateTime? CurrentRunStartedUtc { get; set; }
         [DataMember(Order = 9)] public long CurrentRunDurationSeconds { get; set; }
         [DataMember(Order = 10)] public DateTime UpdatedUtc { get; set; }
+        [DataMember(Order = 11)] public long MonthSavedDurationSeconds { get; set; }
+        [DataMember(Order = 12)] public int MonthSavingCount { get; set; }
+        [DataMember(Order = 13)] public long YearSavedDurationSeconds { get; set; }
+        [DataMember(Order = 14)] public int YearSavingCount { get; set; }
+        [DataMember(Order = 15)] public bool IsSaving { get; set; }
+        [DataMember(Order = 16)] public DateTime? CurrentSavingStartedUtc { get; set; }
+        [DataMember(Order = 17)] public long CurrentSavingDurationSeconds { get; set; }
     }
 
     public interface IBridgeRuntimeStore
@@ -52,6 +66,9 @@ namespace T2.ACRemote.Server
         BridgeRuntimeRecord Start(string bridgeId, string standId, DateTime startUtc);
         void Complete(BridgeRuntimeRecord record, DateTime endUtc, bool abnormal, string abnormalReason);
         void AddMonthly(string bridgeId, string standId, int year, int month, long durationSeconds, int runCount, DateTime firstUtc, DateTime lastUtc);
+        void StartSaving(BridgeRuntimeRecord record, DateTime startUtc, string method, string reason, string commandId);
+        void CompleteSaving(BridgeRuntimeRecord record, DateTime endUtc, string endSource, bool abnormal, string abnormalReason);
+        void AddMonthlySaving(string bridgeId, string standId, int year, int month, long durationSeconds, int savingCount, DateTime firstUtc, DateTime lastUtc);
         IList<BridgeRuntimeMonthlyRecord> GetMonthly(int year);
     }
 
@@ -86,7 +103,8 @@ namespace T2.ACRemote.Server
                 { "startTime", startUtc }, { "endTime", BsonNull.Value }, { "durationSeconds", BsonNull.Value },
                 { "status", "running" }, { "startSource", "DI1" }, { "endSource", BsonNull.Value },
                 { "startValue", true }, { "endValue", BsonNull.Value }, { "createdAt", DateTime.UtcNow },
-                { "updatedAt", DateTime.UtcNow }, { "abnormal", false }, { "abnormalReason", BsonNull.Value }
+                { "updatedAt", DateTime.UtcNow }, { "abnormal", false }, { "abnormalReason", BsonNull.Value },
+                { "savedDurationSeconds", 0L }, { "savingCount", 0 }, { "savingSegments", new BsonArray() }
             });
             return record;
         }
@@ -119,12 +137,62 @@ namespace T2.ACRemote.Server
             _monthly.UpdateOne(filter, update, new UpdateOptions { IsUpsert = true });
         }
 
+        public void StartSaving(BridgeRuntimeRecord record, DateTime startUtc, string method, string reason, string commandId)
+        {
+            var filter = Builders<BsonDocument>.Filter.Eq("_id", ObjectId.Parse(record.Id)) &
+                         Builders<BsonDocument>.Filter.Eq("status", "running") &
+                         Builders<BsonDocument>.Filter.Ne("savingSegments.status", "saving");
+            var segment = new BsonDocument
+            {
+                { "startTime", startUtc }, { "endTime", BsonNull.Value }, { "durationSeconds", BsonNull.Value },
+                { "status", "saving" }, { "method", method ?? "unknown" }, { "reason", reason ?? string.Empty },
+                { "startCommandId", string.IsNullOrWhiteSpace(commandId) ? (BsonValue)BsonNull.Value : commandId },
+                { "startSource", "DO2" }, { "endSource", BsonNull.Value }, { "abnormal", false }, { "abnormalReason", BsonNull.Value }
+            };
+            var update = Builders<BsonDocument>.Update.Push("savingSegments", segment).Inc("savingCount", 1).Set("updatedAt", DateTime.UtcNow);
+            var result = _runtime.UpdateOne(filter, update);
+            if (result.ModifiedCount != 1) return;
+            record.SavingStartedUtc = startUtc; record.SavingMethod = method; record.SavingReason = reason; record.SavingCount++;
+        }
+
+        public void CompleteSaving(BridgeRuntimeRecord record, DateTime endUtc, string endSource, bool abnormal, string abnormalReason)
+        {
+            if (!record.SavingStartedUtc.HasValue) return;
+            if (endUtc < record.SavingStartedUtc.Value) endUtc = record.SavingStartedUtc.Value;
+            var seconds = Math.Max(0L, (long)(endUtc - record.SavingStartedUtc.Value).TotalSeconds);
+            var filter = Builders<BsonDocument>.Filter.Eq("_id", ObjectId.Parse(record.Id)) &
+                         Builders<BsonDocument>.Filter.ElemMatch("savingSegments", Builders<BsonDocument>.Filter.Eq("status", "saving"));
+            var update = Builders<BsonDocument>.Update
+                .Set("savingSegments.$.endTime", endUtc).Set("savingSegments.$.durationSeconds", seconds)
+                .Set("savingSegments.$.status", abnormal ? "abnormal" : "completed")
+                .Set("savingSegments.$.endSource", endSource ?? string.Empty)
+                .Set("savingSegments.$.abnormal", abnormal)
+                .Set("savingSegments.$.abnormalReason", abnormal ? (abnormalReason ?? string.Empty) : null)
+                .Inc("savedDurationSeconds", seconds).Set("updatedAt", DateTime.UtcNow);
+            var result = _runtime.UpdateOne(filter, update);
+            if (result.ModifiedCount != 1) throw new InvalidOperationException("节省时长记录已结束，未重复统计。");
+            record.SavedDurationSeconds += seconds; record.SavingStartedUtc = null; record.SavingMethod = null; record.SavingReason = null;
+        }
+
+        public void AddMonthlySaving(string bridgeId, string standId, int year, int month, long durationSeconds, int savingCount, DateTime firstUtc, DateTime lastUtc)
+        {
+            var id = bridgeId + "-" + year.ToString("0000") + "-" + month.ToString("00");
+            var filter = Builders<BsonDocument>.Filter.Eq("_id", id);
+            var update = Builders<BsonDocument>.Update
+                .SetOnInsert("bridge", bridgeId).SetOnInsert("stand", standId ?? string.Empty)
+                .SetOnInsert("year", year).SetOnInsert("month", month)
+                .Inc("savedDurationSeconds", durationSeconds).Inc("savingCount", savingCount)
+                .Min("firstSavingTime", firstUtc).Max("lastSavingTime", lastUtc).Set("updatedAt", DateTime.UtcNow);
+            _monthly.UpdateOne(filter, update, new UpdateOptions { IsUpsert = true });
+        }
+
         public IList<BridgeRuntimeMonthlyRecord> GetMonthly(int year)
         {
             return _monthly.Find(Builders<BsonDocument>.Filter.Eq("year", year)).ToList().Select(x => new BridgeRuntimeMonthlyRecord
             {
                 BridgeId = Text(x, "bridge"), StandId = Text(x, "stand"), Year = Int(x, "year"), Month = Int(x, "month"),
-                DurationSeconds = Long(x, "durationSeconds"), RunCount = Int(x, "runCount")
+                DurationSeconds = Long(x, "durationSeconds"), RunCount = Int(x, "runCount"),
+                SavedDurationSeconds = Long(x, "savedDurationSeconds"), SavingCount = Int(x, "savingCount")
             }).ToList();
         }
 
@@ -136,9 +204,21 @@ namespace T2.ACRemote.Server
                 StartUtc = Date(x, "startTime") ?? DateTime.UtcNow, EndUtc = Date(x, "endTime"),
                 DurationSeconds = x.Contains("durationSeconds") && x["durationSeconds"].IsNumeric ? (long?)x["durationSeconds"].ToInt64() : null,
                 Status = Text(x, "status"), Abnormal = x.Contains("abnormal") && x["abnormal"].IsBoolean && x["abnormal"].AsBoolean,
-                AbnormalReason = Text(x, "abnormalReason")
+                AbnormalReason = Text(x, "abnormalReason"), SavedDurationSeconds = Long(x, "savedDurationSeconds"),
+                SavingCount = Int(x, "savingCount"), SavingStartedUtc = ActiveSavingDate(x, "startTime"),
+                SavingMethod = ActiveSavingText(x, "method"), SavingReason = ActiveSavingText(x, "reason")
             };
         }
+
+        private static BsonDocument ActiveSaving(BsonDocument x)
+        {
+            BsonValue value;
+            if (!x.TryGetValue("savingSegments", out value) || !value.IsBsonArray) return null;
+            return value.AsBsonArray.Where(v => v.IsBsonDocument).Select(v => v.AsBsonDocument)
+                .LastOrDefault(v => string.Equals(Text(v, "status"), "saving", StringComparison.OrdinalIgnoreCase));
+        }
+        private static DateTime? ActiveSavingDate(BsonDocument x, string name) { var segment = ActiveSaving(x); return segment == null ? null : Date(segment, name); }
+        private static string ActiveSavingText(BsonDocument x, string name) { var segment = ActiveSaving(x); return segment == null ? null : Text(segment, name); }
 
         private static string Text(BsonDocument x, string name) { BsonValue v; return x.TryGetValue(name, out v) && !v.IsBsonNull ? v.ToString() : null; }
         private static int Int(BsonDocument x, string name) { BsonValue v; return x.TryGetValue(name, out v) && v.IsNumeric ? v.ToInt32() : 0; }
@@ -155,6 +235,11 @@ namespace T2.ACRemote.Server
             public bool CandidateRunning;
             public DateTime CandidateSinceUtc;
             public BridgeRuntimeRecord OpenRecord;
+            public bool LastDo2CutOriginal;
+            public string PendingSavingMethod;
+            public string PendingSavingReason;
+            public string PendingCommandId;
+            public DateTime? PendingSavingUtc;
         }
 
         private readonly object _sync = new object();
@@ -179,20 +264,33 @@ namespace T2.ACRemote.Server
                 State state;
                 if (!_states.TryGetValue(status.BridgeId, out state))
                 {
-                    state = Initialize(status.BridgeId, status.BridgeRunning, now);
+                    state = Initialize(status, now);
                     _states[status.BridgeId] = state;
                     return;
                 }
+                state.LastDo2CutOriginal = status.Do2CutOriginal;
                 if (status.BridgeRunning == state.ConfirmedRunning)
                 {
-                    state.CandidateRunning = state.ConfirmedRunning; state.CandidateSinceUtc = now; return;
+                    state.CandidateRunning = state.ConfirmedRunning; state.CandidateSinceUtc = now;
                 }
-                if (status.BridgeRunning != state.CandidateRunning)
+                else if (status.BridgeRunning != state.CandidateRunning)
                 {
-                    state.CandidateRunning = status.BridgeRunning; state.CandidateSinceUtc = now; return;
+                    state.CandidateRunning = status.BridgeRunning; state.CandidateSinceUtc = now;
                 }
-                if ((now - state.CandidateSinceUtc).TotalSeconds < _debounceSeconds) return;
-                Confirm(status.BridgeId, state, status.BridgeRunning, state.CandidateSinceUtc, false, null);
+                else if ((now - state.CandidateSinceUtc).TotalSeconds >= _debounceSeconds)
+                    Confirm(status.BridgeId, state, status.BridgeRunning, state.CandidateSinceUtc, false, null);
+                if (status.BridgeRunning) ReconcileSaving(status.BridgeId, state, now);
+            }
+        }
+
+        public void NoteRemoteStop(string bridgeId, string method, string reason, string commandId, DateTime utcNow)
+        {
+            lock (_sync)
+            {
+                State state;
+                if (!_states.TryGetValue(bridgeId, out state)) return;
+                state.PendingSavingMethod = method; state.PendingSavingReason = reason;
+                state.PendingCommandId = commandId; state.PendingSavingUtc = utcNow;
             }
         }
 
@@ -211,6 +309,9 @@ namespace T2.ACRemote.Server
                     var currentSeconds = open == null ? 0L : Math.Max(0L, (long)(utcNow - open.StartUtc).TotalSeconds);
                     var currentMonthSeconds = open == null ? 0L : OverlapSeconds(open.StartUtc, utcNow, local.Year, local.Month, _chinaTimeZone);
                     var currentYearSeconds = open == null ? 0L : OverlapSeconds(open.StartUtc, utcNow, local.Year, null, _chinaTimeZone);
+                    var savingSeconds = open == null || !open.SavingStartedUtc.HasValue ? 0L : Math.Max(0L, (long)(utcNow - open.SavingStartedUtc.Value).TotalSeconds);
+                    var savingMonthSeconds = open == null || !open.SavingStartedUtc.HasValue ? 0L : OverlapSeconds(open.SavingStartedUtc.Value, utcNow, local.Year, local.Month, _chinaTimeZone);
+                    var savingYearSeconds = open == null || !open.SavingStartedUtc.HasValue ? 0L : OverlapSeconds(open.SavingStartedUtc.Value, utcNow, local.Year, null, _chinaTimeZone);
                     return new BridgeRuntimeStatistics
                     {
                         BridgeId = configuration.BridgeId, StandId = configuration.StandId,
@@ -219,20 +320,28 @@ namespace T2.ACRemote.Server
                         YearDurationSeconds = rows.Sum(x => x.DurationSeconds) + currentYearSeconds,
                         YearRunCount = rows.Sum(x => x.RunCount) + (open != null && IsInLocalYear(open.StartUtc, local.Year, _chinaTimeZone) ? 1 : 0),
                         IsRunning = open != null, CurrentRunStartedUtc = open == null ? (DateTime?)null : open.StartUtc,
-                        CurrentRunDurationSeconds = currentSeconds, UpdatedUtc = utcNow
+                        CurrentRunDurationSeconds = currentSeconds, UpdatedUtc = utcNow,
+                        MonthSavedDurationSeconds = rows.Where(x => x.Month == local.Month).Sum(x => x.SavedDurationSeconds) + savingMonthSeconds,
+                        MonthSavingCount = rows.Where(x => x.Month == local.Month).Sum(x => x.SavingCount) + (open != null && open.SavingStartedUtc.HasValue && IsInLocalMonth(open.SavingStartedUtc.Value, local.Year, local.Month, _chinaTimeZone) ? 1 : 0),
+                        YearSavedDurationSeconds = rows.Sum(x => x.SavedDurationSeconds) + savingYearSeconds,
+                        YearSavingCount = rows.Sum(x => x.SavingCount) + (open != null && open.SavingStartedUtc.HasValue && IsInLocalYear(open.SavingStartedUtc.Value, local.Year, _chinaTimeZone) ? 1 : 0),
+                        IsSaving = open != null && open.SavingStartedUtc.HasValue, CurrentSavingStartedUtc = open == null ? null : open.SavingStartedUtc,
+                        CurrentSavingDurationSeconds = savingSeconds
                     };
                 }).OrderBy(x => x.BridgeId).ToList();
             }
         }
 
-        private State Initialize(string bridgeId, bool running, DateTime observedUtc)
+        private State Initialize(BridgeStatus status, DateTime observedUtc)
         {
-            var open = _store.GetOpen(bridgeId);
-            var state = new State { Initialized = true, CandidateRunning = running, CandidateSinceUtc = observedUtc, OpenRecord = open, ConfirmedRunning = open != null };
-            if (open != null && !running)
-                Confirm(bridgeId, state, false, observedUtc, true, "Server或Bridge恢复后首次有效DI1状态为停止，结束此前未关闭的运行记录。");
-            else if (open == null && !running)
+            var open = _store.GetOpen(status.BridgeId);
+            var state = new State { Initialized = true, CandidateRunning = status.BridgeRunning, CandidateSinceUtc = observedUtc, OpenRecord = open, ConfirmedRunning = open != null, LastDo2CutOriginal = status.Do2CutOriginal };
+            if (open != null && !status.BridgeRunning)
+                Confirm(status.BridgeId, state, false, observedUtc, true, "Server或Bridge恢复后首次有效DI1状态为停止，结束此前未关闭的运行记录。");
+            else if (open == null && !status.BridgeRunning)
                 state.ConfirmedRunning = false;
+            else if (open != null)
+                ReconcileSaving(status.BridgeId, state, observedUtc);
             return state;
         }
 
@@ -246,6 +355,7 @@ namespace T2.ACRemote.Server
             else if (state.OpenRecord != null)
             {
                 var record = state.OpenRecord;
+                if (record.SavingStartedUtc.HasValue) CompleteSaving(bridgeId, record, transitionUtc, "DI1", abnormal, reason);
                 _store.Complete(record, transitionUtc, abnormal, reason);
                 var segments = SplitByLocalMonth(record.StartUtc, transitionUtc, _chinaTimeZone);
                 for (var i = 0; i < segments.Count; i++)
@@ -257,6 +367,36 @@ namespace T2.ACRemote.Server
                 state.OpenRecord = null;
             }
             state.ConfirmedRunning = running; state.CandidateRunning = running; state.CandidateSinceUtc = transitionUtc;
+        }
+
+        private void ReconcileSaving(string bridgeId, State state, DateTime utcNow)
+        {
+            if (!state.ConfirmedRunning || state.OpenRecord == null) return;
+            if (state.LastDo2CutOriginal && !state.OpenRecord.SavingStartedUtc.HasValue)
+            {
+                var attributed = state.PendingSavingUtc.HasValue && (utcNow - state.PendingSavingUtc.Value).TotalSeconds <= 15;
+                _store.StartSaving(state.OpenRecord, utcNow,
+                    attributed ? state.PendingSavingMethod : "recovered",
+                    attributed ? state.PendingSavingReason : "检测到登机桥运行期间DO2已切断空调原启动回路。",
+                    attributed ? state.PendingCommandId : null);
+                state.PendingSavingMethod = null; state.PendingSavingReason = null; state.PendingCommandId = null; state.PendingSavingUtc = null;
+            }
+            else if (!state.LastDo2CutOriginal && state.OpenRecord.SavingStartedUtc.HasValue)
+                CompleteSaving(bridgeId, state.OpenRecord, utcNow, "DO2_RELEASED", false, null);
+        }
+
+        private void CompleteSaving(string bridgeId, BridgeRuntimeRecord record, DateTime endUtc, string endSource, bool abnormal, string reason)
+        {
+            if (!record.SavingStartedUtc.HasValue) return;
+            var startUtc = record.SavingStartedUtc.Value;
+            _store.CompleteSaving(record, endUtc, endSource, abnormal, reason);
+            var segments = SplitByLocalMonth(startUtc, endUtc, _chinaTimeZone);
+            for (var i = 0; i < segments.Count; i++)
+            {
+                var segment = segments[i];
+                _store.AddMonthlySaving(bridgeId, record.StandId, segment.Year, segment.Month, segment.DurationSeconds,
+                    i == 0 ? 1 : 0, segment.StartUtc, segment.EndUtc);
+            }
         }
 
         public sealed class MonthlySegment
