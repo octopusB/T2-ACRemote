@@ -33,6 +33,16 @@ namespace T2.ACRemote.Common
                         case ControlMode.Release:
                             ReleaseOutputs();
                             break;
+                        case ControlMode.RestartIo:
+                            ReleaseOutputs();
+                            _mode = ControlMode.Release;
+                            _leaseExpiresUtc = null;
+                            _io.Restart();
+                            return new CommandResult
+                            {
+                                RequestId = command.RequestId, Success = true, Message = "IO 控制器重启命令已发送，DO1/DO2 已释放。",
+                                Status = new BridgeStatus { BridgeId = _bridgeId, IoConnected = false, Mode = ControlMode.Release, UpdatedUtc = DateTime.UtcNow, Error = "IO 控制器重启中" }
+                            };
                         default: return Failure(command.RequestId, "未知控制模式。", Snapshot(null));
                     }
                     _mode = command.Mode;

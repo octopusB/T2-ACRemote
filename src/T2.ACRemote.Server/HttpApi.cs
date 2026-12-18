@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Text;
 using System.Threading;
@@ -12,16 +13,20 @@ namespace T2.ACRemote.Server
     {
         private readonly BridgeRegistry _registry;
         private readonly FlightLinkageService _flightLinkage;
+        private readonly BridgeRestartService _restartService;
+        private readonly BridgeRuntimeService _runtimeService;
         private readonly HttpListener _listener = new HttpListener();
         private readonly string _apiKey;
         private readonly HashSet<string> _allowedOrigins;
         private readonly int _defaultLease;
         private Thread _thread;
 
-        public HttpApi(BridgeRegistry registry, FlightLinkageService flightLinkage, string prefix, string apiKey, string allowedOrigins, int defaultLease)
+        public HttpApi(BridgeRegistry registry, FlightLinkageService flightLinkage, BridgeRestartService restartService, BridgeRuntimeService runtimeService, string prefix, string apiKey, string allowedOrigins, int defaultLease)
         {
             _registry = registry;
             _flightLinkage = flightLinkage;
+            _restartService = restartService;
+            _runtimeService = runtimeService;
             _apiKey = apiKey;
             _allowedOrigins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var origin in (allowedOrigins ?? string.Empty).Split(','))
@@ -74,12 +79,34 @@ namespace T2.ACRemote.Server
                 }
                 if (path.Equals("api/bridges", StringComparison.OrdinalIgnoreCase) && context.Request.HttpMethod == "GET")
                 {
-                    WriteJson(context, 200, _registry.Statuses());
+                    var statuses = _registry.Statuses(); _restartService.Enrich(statuses);
+                    WriteJson(context, 200, statuses);
                     return;
+                }
+                if (path.Equals("api/restarts", StringComparison.OrdinalIgnoreCase) && context.Request.HttpMethod == "GET")
+                {
+                    WriteJson(context, 200, _restartService.Snapshot());
+                    return;
+                }
+                if (path.Equals("api/runtime-statistics", StringComparison.OrdinalIgnoreCase) && context.Request.HttpMethod == "GET")
+                {
+                    WriteJson(context, 200, _runtimeService.Statistics(DateTime.UtcNow));
+                    return;
+                }
+                if (path.Equals("api/restarts/automatic/enable", StringComparison.OrdinalIgnoreCase) && context.Request.HttpMethod == "POST")
+                {
+                    _restartService.SetAutomaticEnabled(true); WriteJson(context, 200, _restartService.Snapshot()); return;
+                }
+                if (path.Equals("api/restarts/automatic/disable", StringComparison.OrdinalIgnoreCase) && context.Request.HttpMethod == "POST")
+                {
+                    _restartService.SetAutomaticEnabled(false); WriteJson(context, 200, _restartService.Snapshot()); return;
                 }
                 if (path.Equals("api/flights", StringComparison.OrdinalIgnoreCase) && context.Request.HttpMethod == "GET")
                 {
-                    WriteJson(context, 200, _flightLinkage.Flights(context.Request.QueryString["stand"]));
+                    int page, pageSize;
+                    if (!int.TryParse(context.Request.QueryString["page"], out page)) page = 1;
+                    if (!int.TryParse(context.Request.QueryString["pageSize"], out pageSize)) pageSize = 50;
+                    WriteJson(context, 200, _flightLinkage.FlightsPage(context.Request.QueryString["stand"], page, pageSize, DateTime.UtcNow));
                     return;
                 }
                 if (path.Equals("api/flight-linkage", StringComparison.OrdinalIgnoreCase) && context.Request.HttpMethod == "GET")
@@ -118,7 +145,7 @@ namespace T2.ACRemote.Server
                 if (parts.Length == 5 && parts[0] == "api" && parts[1] == "bridges" && parts[3] == "flight-linkage" && context.Request.HttpMethod == "POST")
                 {
                     var bridgeId = Uri.UnescapeDataString(parts[2]);
-                    if (_registry.Get(bridgeId) == null) { WriteJson(context, 404, new ApiResponse { Success = false, Message = "工控机不在线。" }); return; }
+                    if (!_registry.BridgeIds().Contains(bridgeId, StringComparer.OrdinalIgnoreCase)) { WriteJson(context, 404, new ApiResponse { Success = false, Message = "数据库中没有该桥配置。" }); return; }
                     if (parts[4] == "enable") _flightLinkage.SetBridgeEnabled(bridgeId, true);
                     else if (parts[4] == "disable") _flightLinkage.SetBridgeEnabled(bridgeId, false);
                     else { WriteJson(context, 404, new ApiResponse { Success = false, Message = "未知航班联动操作。" }); return; }
@@ -139,8 +166,16 @@ namespace T2.ACRemote.Server
                     var lease = _defaultLease;
                     int supplied;
                     if (int.TryParse(context.Request.QueryString["leaseSeconds"], out supplied)) lease = supplied;
+                    if (mode == ControlMode.RemoteStop)
+                        _runtimeService.NoteRemoteStop(session.BridgeId, "manual", "用户手动远程关闭廊道空调。", null, DateTime.UtcNow);
                     var result = session.Send(mode, lease, 5000);
                     WriteJson(context, result.Success ? 200 : 409, result);
+                    return;
+                }
+                if (parts.Length == 4 && parts[0] == "api" && parts[1] == "bridges" && parts[3] == "restart" && context.Request.HttpMethod == "POST")
+                {
+                    try { WriteJson(context, 202, _restartService.RestartManual(Uri.UnescapeDataString(parts[2]))); }
+                    catch (InvalidOperationException ex) { WriteJson(context, 409, new ApiResponse { Success = false, Message = ex.Message }); }
                     return;
                 }
                 WriteJson(context, 404, new ApiResponse { Success = false, Message = "接口不存在。" });

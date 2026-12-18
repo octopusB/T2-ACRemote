@@ -34,6 +34,16 @@ namespace T2.ACRemote.Bridge
                 throw new IOException("Invalid Modbus write-coil response.");
         }
 
+        public void Restart()
+        {
+            const ushort address = 0x00B3;
+            const ushort value = 0x0001;
+            var response = Exchange(0x06, new[] { Hi(address), Lo(address), Hi(value), Lo(value) });
+            if (response.Length != 5 || response[0] != 0x06 || response[1] != Hi(address) || response[2] != Lo(address) || response[3] != Hi(value) || response[4] != Lo(value))
+                throw new IOException("Invalid Modbus restart response.");
+            Disconnect();
+        }
+
         private bool ReadBit(byte function, ushort address)
         {
             var response = Exchange(function, new[] { Hi(address), Lo(address), (byte)0, (byte)1 });
